@@ -5,11 +5,12 @@ import { isMastered, STATUS_LABELS, statusOf, type ReviewLogEntry, type ReviewSt
 import { deleteCard, getCard, getReviewLogForCard, getReviewState, MANUAL_SOURCE } from '../../storage/repo';
 import { childNodeId, pathKeyOf, ROOT_ID } from '../../taxonomy/tree';
 import { useApp } from '../AppContext';
-import { ErrorNotice, errorMessage, formatLabel, Icon, plural, TopBar } from '../components/common';
+import { ErrorNotice, errorMessage, formatLabel, plural, TopBar, Disclosure } from '../components/common';
 import { cardVisual } from '../cardVisual';
 import { RichText } from '../components/RichText';
 import { goBackTo, href, libraryHref } from '../router';
 import { formatDay } from '../useReview';
+import { CardDecor, Mark } from '../../theme/SeasonArt';
 
 export function CardDetail({ cardId }: { cardId: string }) {
   const { db, collections, reload } = useApp();
@@ -102,7 +103,8 @@ export function CardDetail({ cardId }: { cardId: string }) {
       </div>
 
       {/* États des cartes V1 : surface selon la dernière catégorie de révision enregistrée */}
-      <section className={`question-card cat-${cardVisual(memo?.state?.lastRating, null).surface}`}>
+      <section className={`question-card cat-${cardVisual(memo?.state?.lastRating, null).surface}`} data-format={card.formatQuestion === 'mcq' ? 'mcq' : 'open'}>
+        <CardDecor mcq={card.formatQuestion === 'mcq'} corner={false} />
         <div className="card-badges">
           <span className="cat-badge">
             <span className="cat-dot" aria-hidden="true" />
@@ -126,7 +128,10 @@ export function CardDetail({ cardId }: { cardId: string }) {
       {/* Fiche V3 : réponse et explications en sections séparées */}
       <section className="answerbox" aria-label="Réponse et explications">
         <div className="answer-section answer-main">
-          <h3 className="answer-label">Réponse</h3>
+          <h3 className="answer-label">
+            <Mark name="biscuit" className="tiny-mark" />
+            Réponse
+          </h3>
           <RichText text={card.reponse} className="answertext" />
         </div>
         {card.explication && (
@@ -146,7 +151,10 @@ export function CardDetail({ cardId }: { cardId: string }) {
       {memo && (
         <section className="card-sheet-section">
           <div className="sheet-head">
-            <h2>Mémorisation</h2>
+            <h2>
+              <Mark name="truffle" className="tiny-mark" />
+              Mémorisation
+            </h2>
             <span className="chip">{STATUS_LABELS[statusOf(memo.state)]}</span>
           </div>
           <div className="memo-panel">
@@ -184,7 +192,7 @@ export function CardDetail({ cardId }: { cardId: string }) {
                   <span>
                     <strong>Historique des évaluations</strong>
                   </span>
-                  <Icon name="chevron" />
+                  <Disclosure open={showHistory} />
                 </button>
                 {showHistory && (
                   <ul id="card-history" className="history">
@@ -215,7 +223,7 @@ export function CardDetail({ cardId }: { cardId: string }) {
           <span>
             <strong>Provenance et informations de la carte</strong>
           </span>
-          <Icon name="chevron" />
+          <Disclosure open={showSource} />
         </button>
         {showSource && (
           <div id="card-source" className="memo-panel">

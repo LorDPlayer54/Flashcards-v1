@@ -5,7 +5,7 @@ import { idsForCriteria, queryTerms, searchCardIds, searchCriteriaKey, type Keye
 import { highlight, snippetFor, type Segment } from '../../library/snippet';
 import { getCards } from '../../storage/repo';
 import { useApp } from '../AppContext';
-import { ErrorNotice, errorMessage, Icon, Monogram, plural, Segmented, TopBar } from '../components/common';
+import { ErrorNotice, errorMessage, Icon, Monogram, plural, Segmented, TopBar, useBackTo } from '../components/common';
 import { monogramsFor } from '../monogram';
 import { href, navigate } from '../router';
 
@@ -22,6 +22,7 @@ export function presetSearch(query: string): void {
 }
 
 export function Search() {
+  const nav = useBackTo(href('library'), 'Bibliothèque');
   const { db, metas, tax, setPendingScope } = useApp();
   const [query, setQuery] = useState(lastSearch.query);
   const [matiere, setMatiere] = useState(lastSearch.matiere);
@@ -102,7 +103,7 @@ export function Search() {
 
   return (
     <div className="page search-v1">
-      <TopBar title="Recherche" eyebrow="Bibliothèque" back={href('library')} backLabel="Bibliothèque" lead="Retrouvez vos cartes dans les questions, réponses et explications." />
+      <TopBar art={['cane']} title="Recherche" eyebrow="Bibliothèque" back={nav.back} backLabel={nav.backLabel} lead="Retrouvez vos cartes dans les questions, réponses et explications." />
       <label className="field-label" htmlFor="search-input">
         Rechercher
       </label>

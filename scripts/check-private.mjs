@@ -1,6 +1,7 @@
 // Lot 4 : contrôle avant publication. Échoue si le dépôt contient des données personnelles :
 //  - un fichier CSV hors du dossier fixtures/ (vrais fichiers de cartes) ;
-//  - une sauvegarde de l'application (nom flashcards-sauvegarde-*.json, ou tout JSON au format de sauvegarde) ;
+//  - une sauvegarde de l'application (nom flashcards-sauvegarde*.json ou, v1.3, flashcards-avant-restauration*.json, ou
+//    tout JSON au format de sauvegarde) ;
 //  - un fichier .gitignore privé des règles de protection.
 // Usage : npm run check:private (exécuté aussi par le déploiement automatique).
 import { readdirSync, readFileSync, statSync } from 'node:fs';
@@ -20,7 +21,7 @@ function walk(dir) {
       continue;
     }
     if (/\.csv$/i.test(name) && !rel.startsWith('fixtures/')) problems.push(`${rel} : fichier CSV hors de fixtures/ (données réelles ?)`);
-    if (/^flashcards-sauvegarde-.*\.json$/i.test(name)) problems.push(`${rel} : sauvegarde personnelle`);
+    if (/^flashcards-(sauvegarde|avant-restauration).*\.json$/i.test(name)) problems.push(`${rel} : sauvegarde personnelle`);
     if (/\.json$/i.test(name) && statSync(path).size < 200_000_000) {
       const head = readFileSync(path, 'utf-8').slice(0, 200);
       if (head.includes('"flashcards-ena-backup"')) problems.push(`${rel} : fichier au format de sauvegarde`);
@@ -30,7 +31,7 @@ function walk(dir) {
 
 walk(root);
 const ignore = readFileSync(join(root, '.gitignore'), 'utf-8');
-for (const rule of ['*.csv', '!fixtures/*.csv', 'flashcards-sauvegarde-*.json']) {
+for (const rule of ['*.csv', '!fixtures/*.csv', 'flashcards-sauvegarde*.json', 'flashcards-avant-restauration*.json']) {
   if (!ignore.split('\n').map((l) => l.trim()).includes(rule)) problems.push(`.gitignore : règle « ${rule} » absente`);
 }
 

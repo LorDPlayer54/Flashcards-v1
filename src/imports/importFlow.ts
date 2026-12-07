@@ -110,3 +110,17 @@ export function draftsForConfirm(analysis: AnalysisResult | null, currentKey: st
   if (analysing || !analysis || analysis.key !== currentKey) return null;
   return analysis;
 }
+
+/**
+ * Retours d'essai du 7 décembre 2026 (import de plusieurs fichiers en une fois) : destination proposée pour un fichier.
+ * Fichier déjà importé (même nom de fichier dans une collection importée) : mise à jour de cette collection, qui ne
+ * supprime jamais de carte ; sinon nouvelle collection au nom du fichier.
+ */
+export function defaultTarget(
+  fileName: string,
+  collections: readonly { collectionId: string; name: string; sourceFiles: readonly string[]; manual?: boolean }[],
+  newName: string,
+): { targetKind: 'new' | 'existing'; existingId: string; newName: string } {
+  const known = collections.find((c) => !c.manual && c.sourceFiles.includes(fileName));
+  return known ? { targetKind: 'existing', existingId: known.collectionId, newName } : { targetKind: 'new', existingId: '', newName };
+}

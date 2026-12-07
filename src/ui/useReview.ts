@@ -1,22 +1,20 @@
-// Lecture des états de mémorisation et du quota de nouvelles cartes pour les écrans (lot 2).
-// v0.2.1 : la date de référence suit le jour local (changement de jour détecté, voir review/dayWatch.ts)
-// et le quota du jour est compté d'après l'historique (voir review/queue.ts, introducedFromLog).
+// Lecture des états de mémorisation et du contexte du jour pour les écrans (lot 2).
+// v0.2.1 : la date de référence suit le jour local (changement de jour détecté, voir review/dayWatch.ts).
+// v1.3 : la séance se règle sur le temps de révision par jour ; les minutes déjà utilisées sont comptées d'après
+// l'historique du jour (voir review/queue.ts, dayContext).
 import { useCallback, useEffect, useState } from 'react';
 import type { CardMeta } from '../domain/types';
 import { watchLocalDay } from '../review/dayWatch';
-import { newRemainingToday } from '../review/queue';
+import type { DayContext } from '../review/queue';
 import { localDay, type ReviewState } from '../review/schedule';
-import { countIntroducedOn, getNewPerDay, loadReviewStates } from '../storage/repo';
+import { loadDayContext, loadReviewStates } from '../storage/repo';
 import { useApp } from './AppContext';
 import { errorMessage } from './components/common';
 
 export interface ReviewData {
   states: Map<string, ReviewState>;
-  newPerDay: number;
-  /** Cartes déjà introduites aujourd'hui (historique) */
-  introducedToday: number;
-  /** Places restantes dans le quota de nouvelles cartes du jour */
-  newRemaining: number;
+  /** v1.3 : temps du jour, minutes restantes, nouvelles cartes déjà vues, cartes ratées en test libre */
+  ctx: DayContext;
   /** Date locale utilisée pour les calculs d'échéance */
   today: string;
 }
@@ -44,7 +42,7 @@ export function useReviewData(): {
   /** v0.3.0-a2 : bibliothèque (projection `metas`) pour laquelle la dernière lecture s'est terminée, avec ou sans erreur */
   loadedFor: readonly CardMeta[] | null;
 } {
-  const { db, metas } = useApp();
+  const { db, metas, dailyMinutes } = useApp();
   const today = useLocalDay();
   const [data, setData] = useState<ReviewData | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -54,10 +52,11 @@ export function useReviewData(): {
   useEffect(() => {
     let alive = true;
     setError(null);
-    Promise.all([loadReviewStates(db), getNewPerDay(db), countIntroducedOn(db, today)])
-      .then(([states, newPerDay, introducedToday]) => {
+    loadReviewStates(db)
+      .then(async (states) => ({ states, ctx: await loadDayContext(db, today, dailyMinutes ?? 0, states) }))
+      .then(({ states, ctx }) => {
         if (!alive) return;
-        setData({ states, newPerDay, introducedToday, newRemaining: newRemainingToday(introducedToday, newPerDay), today });
+        setData({ states, ctx, today });
         setLoadedFor(metas);
       })
       .catch((e: unknown) => {
@@ -69,7 +68,7 @@ export function useReviewData(): {
       alive = false;
     };
     // metas : relecture après un import ou une suppression ; today : changement de jour
-  }, [db, metas, today, attempt]);
+  }, [db, metas, today, attempt, dailyMinutes]);
 
   const reload = useCallback(() => setAttempt((a) => a + 1), []);
   // Après un changement de jour, les données de la veille ne sont jamais affichées pendant le rechargement

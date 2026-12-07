@@ -8,10 +8,11 @@
 //    « B) texte », comme dans les fichiers importés ;
 //  - le texte importé est conservé tel quel tant que la question (ou les propositions) n'est pas modifiée, afin qu'une
 //    réimportation du même fichier reconnaisse la carte comme inchangée ;
-//  - `majorChange` : question, propositions, bonne réponse ou réponse modifiée → choix explicite de conserver ou de
-//    réinitialiser l'état de mémorisation de cette carte (comme lors d'une réimportation).
+//  - v1.3 (lot B) : `change` = classement automatique de la modification (léger, reformulation, question différente ;
+//    voir imports/changeKind.ts). L'effet sur la mémorisation est appliqué par repo.updateCard, sans question.
 import type { Card, McqOption, QuestionFormat } from '../domain/types';
 import { cleanLabel, cleanText, comparable, normalizeDifficulty } from '../domain/text';
+import { classifyChange, type ChangeKind } from '../imports/changeKind';
 
 export const OPTION_IDS = ['A', 'B', 'C', 'D', 'E'] as const;
 
@@ -53,7 +54,7 @@ export type CardContent = Pick<
 >;
 
 export type FormField = keyof CardForm | 'form';
-export type FormResult = { ok: true; content: CardContent; majorChange: boolean } | { ok: false; errors: Partial<Record<FormField, string>> };
+export type FormResult = { ok: true; content: CardContent; change: ChangeKind } | { ok: false; errors: Partial<Record<FormField, string>> };
 
 const pad = (opts: string[]) => [...opts, '', '', '', '', ''].slice(0, 5);
 
@@ -175,10 +176,7 @@ export function contentFromForm(form: CardForm, existing?: Card): FormResult {
     explication: cleanText(form.explication),
     astucePiege: cleanText(form.astucePiege),
   };
-  const majorChange = existing
-    ? existing.rawQuestion !== content.rawQuestion || existing.reponse !== content.reponse || existing.correctOptionId !== content.correctOptionId
-    : false;
-  return { ok: true, content, majorChange };
+  return { ok: true, content, change: existing ? classifyChange(existing, content) : 'none' };
 }
 
 /** Vrai si le contenu diffère de la carte (pour ne pas enregistrer une modification vide). */

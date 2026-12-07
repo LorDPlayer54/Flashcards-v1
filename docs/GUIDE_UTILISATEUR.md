@@ -1,4 +1,4 @@
-# Guide d'utilisation (version 1.1.0)
+# Guide d'utilisation (version 1.3.0)
 
 Ce guide s'adresse à l'utilisatrice de l'application publiée (par exemple sur GitHub Pages). Il ne demande aucune compétence technique.
 
@@ -18,7 +18,7 @@ Ouvrez l'adresse de l'application une première fois avec une connexion Internet
 2. Bouton Partager › « Sur l'écran d'accueil » › Ajouter.
 3. Ouvrez ensuite l'application depuis son icône.
 
-Important : sur iPhone, l'application installée sur l'écran d'accueil peut disposer de son propre espace de stockage, distinct de celui de Safari. Installez donc l'application **avant** d'importer vos fichiers. Si vous avez déjà travaillé dans Safari : Plus › « Télécharger une sauvegarde » dans Safari, puis Plus › « Restaurer une sauvegarde » dans l'application installée.
+Important : sur iPhone, l'application installée sur l'écran d'accueil peut disposer de son propre espace de stockage, distinct de celui de Safari. Installez donc l'application **avant** d'importer vos fichiers. Si vous avez déjà travaillé dans Safari : Plus › « Sauvegarder mes données » dans Safari, puis Plus › « Restaurer une sauvegarde » dans l'application installée.
 
 Les données restent toujours sur l'appareil et dans le navigateur où elles ont été créées. Un téléphone et un ordinateur ne partagent pas leurs données ; pour passer de l'un à l'autre, utilisez une sauvegarde.
 
@@ -32,12 +32,18 @@ Seule la recherche d'une mise à jour demande une connexion.
 
 Les données (cartes, classement, collections, tests, progression de révision, historique, réglages) ne sont stockées que sur l'appareil. Si le navigateur est réinitialisé, si l'application est désinstallée ou si le téléphone est perdu, elles sont perdues sans sauvegarde.
 
-1. Plus › « Télécharger une sauvegarde » › « Télécharger ma sauvegarde » : un fichier `flashcards-sauvegarde-AAAA-MM-JJ-HHMM.json` est créé.
-2. Le nom du fichier est proposé automatiquement et peut être modifié avant le téléchargement ; l'interrupteur « Ajouter la date » ajoute ou retire la date et l'heure. L'extension `.json` est toujours conservée et les accents sont retirés du nom. Le contenu du fichier ne change pas.
-3. Sur téléphone, « Partager / enregistrer dans Fichiers » permet de l'envoyer directement vers Fichiers, Google Drive, un courriel, etc. (avec le même nom).
-4. Conservez ce fichier hors du téléphone (ordinateur, stockage en ligne personnel).
+Plus › « Sauvegarder mes données » › « Sauvegarder mes données » (v1.3). La sauvegarde est un seul fichier, `flashcards-sauvegarde.json`, remplacé à chaque fois. Sa date figure au début du fichier et dans l'application (« Dernière sauvegarde »).
 
-L'accueil rappelle de sauvegarder si aucune sauvegarde n'a été faite depuis plus de 7 jours. Une sauvegarde par semaine, et avant tout changement de téléphone ou de navigateur, est recommandée.
+- **Chrome (ordinateur et Android)** : à la première sauvegarde, choisissez où enregistrer le fichier. Les sauvegardes suivantes le remplacent directement. Si le navigateur demande d'autoriser l'accès au fichier, acceptez. Si le fichier a été déplacé ou supprimé, ou si l'accès est refusé, l'emplacement est demandé de nouveau ; à défaut, le fichier est téléchargé.
+- **iPhone et iPad** : choisissez « Enregistrer dans Fichiers », puis le même dossier que la fois précédente, et acceptez de remplacer l'ancienne sauvegarde.
+- **Autres navigateurs** : le fichier est téléchargé dans le dossier de téléchargements du navigateur (« Sauvegarde téléchargée »). Certains navigateurs ajoutent un numéro au nom si un fichier du même nom existe déjà : supprimez alors l'ancien.
+- Sur Chrome, « Changer l'emplacement » sous le bouton permet de choisir un autre fichier de sauvegarde.
+
+Le résultat s'affiche en une ligne : « Sauvegarde enregistrée le … », « Sauvegarde téléchargée » ou « Sauvegarde annulée ». Si la nouvelle sauvegarde contient nettement moins de cartes ou d'historique que la précédente, l'application demande confirmation avant de la remplacer.
+
+Conservez ce fichier hors du téléphone si possible (ordinateur, stockage en ligne personnel).
+
+L'accueil rappelle de sauvegarder si aucune sauvegarde n'a été faite depuis plus de 7 jours ; il précise si la dernière n'était qu'une tentative dont l'enregistrement n'a pas été confirmé. Une sauvegarde par semaine, et avant tout changement de téléphone ou de navigateur, est recommandée.
 
 Le fichier contient vos cartes et vos résultats : ne le publiez pas et ne le déposez pas dans un dépôt de code.
 
@@ -47,10 +53,10 @@ Plus › « Restaurer une sauvegarde » (ou, sur une application vide, le bouton
 
 1. Choisissez le fichier `.json`. Il est entièrement vérifié **avant toute modification** : fichier tronqué, modifié à la main, endommagé, provenant d'une version plus récente de l'application ou d'une autre application : il est refusé avec la raison, et rien n'est changé.
 2. Un tableau compare le contenu de la sauvegarde aux données actuelles de l'appareil. Les éventuelles corrections automatiques sans perte sont annoncées.
-3. Si l'appareil contient déjà des données, l'application propose de les sauvegarder d'abord (« Sauvegarder mes données actuelles »), ou de cocher que vous n'en avez pas besoin. Après le téléchargement, vérifiez que le fichier est bien enregistré (Téléchargements, Fichiers, Drive) : l'application ne peut pas le contrôler elle-même. Cochez ensuite « J'ai vérifié que le fichier de sauvegarde de mes données actuelles est bien enregistré et que je sais où le retrouver ».
+3. Si l'appareil contient déjà des données, l'application propose de les copier d'abord (« Copier mes données actuelles ») dans un fichier distinct, `flashcards-avant-restauration.json`, qui ne remplace pas votre sauvegarde habituelle ; ou de cocher que vous n'en avez pas besoin. Seule une écriture directe vérifiée (Chrome) dispense de la case de confirmation. Si la copie a été téléchargée ou partagée (iPhone), vérifiez qu'elle est bien enregistrée (Téléchargements, Fichiers, Drive), puis cochez « J'ai vérifié que le fichier de sauvegarde de mes données actuelles est bien enregistré et que je sais où le retrouver ».
 4. « Remplacer mes données par cette sauvegarde », puis confirmer. Le remplacement est complet et se fait en une seule opération : en cas d'incident, les données d'avant restent intactes. L'application redémarre ensuite et affiche « Sauvegarde restaurée ».
 
-Les sauvegardes faites avec les versions précédentes (lot 1, lot 2, lot 3) sont acceptées. Une sauvegarde du lot 1 ne contient pas de progression de révision programmée (cette fonction n'existait pas) : l'application le signale.
+Les sauvegardes faites avec les versions précédentes (1.0.0, 1.1.0, 1.2.0 et les versions de développement antérieures) sont acceptées. Une sauvegarde du lot 1 ne contient pas de progression de révision programmée (cette fonction n'existait pas) : l'application le signale.
 
 Si l'application est ouverte dans d'autres onglets au moment d'une restauration, ces onglets sont bloqués par un écran « Page à recharger » dès le début de la restauration : rien ne peut y être modifié. Touchez « Recharger la page » pour retrouver les données à jour.
 
@@ -88,8 +94,9 @@ Plus › Application › Stockage local indique la place utilisée et si la prot
 
 **Réviser.** L'onglet Réviser propose deux parcours, sur la même progression :
 
-- **Révision du jour** (par défaut) : toutes les cartes du programme étudié dont l'échéance est atteinte, plus les nouvelles cartes du jour (quota réglable dans Plus › « Nouvelles cartes par jour »). Touchez « Commencer la révision ».
-- **Personnalisée** : choisissez une ou plusieurs matières, thèmes ou notions de votre programme pour concentrer la séance. Seules les cartes dont l'échéance est atteinte et les nouvelles cartes du quota sont proposées : ce parcours restreint le périmètre, il n'avance pas les révisions.
+- **Temps de révision par jour** (v1.3) : choisi à la première ouverture (15, 30, 45 minutes, 1 heure ou une autre durée de 5 à 240 minutes), modifiable dans Plus › « Temps de révision par jour ». Chaque jour, l'application propose de quoi remplir ce temps, à raison d'une minute par carte (une carte revue en fin de séance compte aussi) : d'abord les cartes à revoir, les plus anciennes en premier, puis de nouvelles cartes, en commençant par les notions pas encore abordées. Quelques nouvelles cartes sont proposées chaque jour, sauf pendant un gros rattrapage. Le temps peut se faire en plusieurs séances ; une fois fait, l'écran indique « Révision du jour terminée ». Une séance en cours s'ajuste au temps qui reste : une carte ratée revue en fin de séance prend la place d'une carte pas encore vue, une séance reprise un autre jour suit le temps de ce jour, et si vous réduisez le temps en dessous de ce que vous avez déjà fait, la révision du jour s'arrête (vos réponses sont conservées). Les cartes qui n'ont pas pu entrer passent au lendemain.
+- **Révision du jour** (par défaut) : porte sur tout le programme étudié. Touchez « Commencer la révision ».
+- **Personnalisée** : choisissez une ou plusieurs matières, thèmes ou notions de votre programme pour concentrer la séance. Elle partage le temps du jour avec la révision du jour.
 
 Avant de commencer, la carte « Votre séance » indique les cartes en retard, à revoir aujourd'hui, nouvelles, et le total. Une carte révisée dans un parcours n'est pas reproposée dans l'autre avant sa prochaine échéance, et les nouvelles cartes du jour sont comptées une seule fois pour les deux parcours.
 
@@ -97,11 +104,13 @@ Avant de commencer, la carte « Votre séance » indique les cartes en retard, �
 ## 9. Nouvelle présentation (refonte de l'interface)
 
 - **Accueil** : la séance en cours à reprendre apparaît en premier, puis la révision du jour, la régularité de la semaine (un jour compte dès qu'au moins une carte a été évaluée en révision programmée ; les tests libres ne comptent pas) et les accès au test libre et à la bibliothèque. Le soleil ou les étoiles et la salutation suivent l'heure de l'appareil (jour de 6 h à 18 h), quel que soit le thème.
-- **Bibliothèque** : le champ de recherche filtre les matières ; « Rechercher … dans les cartes » lance la recherche plein texte. Sur un niveau, « Lancer un test » et « Réviser » sont directement visibles ; statistiques, ajout de carte et fusion de libellés sont dans « Plus d'actions ».
+- **Bibliothèque** : le champ de recherche filtre les matières ; « Rechercher … dans les cartes » lance la recherche plein texte. Sur un niveau, « Lancer un test » et « Réviser » sont directement visibles ; en dessous, des tuiles donnent accès aux statistiques, à l'ajout de carte, à la fusion de libellés et, selon le niveau, au programme étudié ou à l'import.
 - **Cartes** : pendant une révision ou un test, la carte indique sa catégorie issue de sa dernière évaluation prise en compte (Jamais révisée, À revoir, Difficile, Correct, Facile). Le message « Bonne réponse » ou « Réponse incorrecte » d'un QCM est temporaire.
 - **Test libre** : le chronomètre s'active par un interrupteur, qui fait apparaître ses réglages ; « Ordre aléatoire » est un interrupteur ; les filtres (difficulté, type pédagogique, statut de maîtrise) sont dans « Filtres avancés ».
 - **Statistiques** : un sélecteur choisit toute la bibliothèque ou une matière. La « Performance par matière » est un indicateur de performance aux exercices (taux de QCM justes et part des questions ouvertes notées « À revoir » ou « Difficile »), pas une mesure de mémorisation ; une matière n'est classée qu'à partir de 10 réponses, et le point fort et le point faible n'apparaissent qu'avec au moins deux matières classées.
-- **Plus** : les réglages sont regroupés par rubrique (nouvelles cartes par jour, affichage, tests libres, import et collections, sauvegarde, application). Dans Affichage, « Mode automatique » suit l'apparence de l'appareil ; désactivé, il permet de choisir le mode clair ou sombre.
+- **Bouton Retour** : affiché en haut à gauche dans un cadre arrondi, il indique l'écran de destination et ramène à l'écran d'où l'on vient (par exemple « Plus » pour un réglage ouvert depuis Plus).
+- **Importer plusieurs fichiers** : après le choix de plusieurs CSV, l'application les analyse tous et propose « Importer les N fichiers » en une fois. Un fichier déjà importé met à jour sa collection (aucune carte n'est supprimée), les autres créent chacun la leur. Un fichier qui demande un choix (colonnes non reconnues, cartes modifiées dans l'application qui seraient remplacées, doublons possibles, deux fichiers vers la même collection) n'est pas importé d'office : il est proposé ensuite, un par un. « Vérifier fichier par fichier » reste disponible.
+- **Plus** : les réglages sont regroupés par rubrique (votre apprentissage, gestion des cartes, préférences, données, aide, application). « Gestion des cartes » réunit « Importer un CSV », « Créer ou modifier des cartes » (création d'une carte, recherche par mot-clé, parcours Matière › Thème › Leçon › Notion, modification directe d'une carte), « Collections » (suppression de cartes ou de collections) et « Gérer les libellés ». Dans Affichage, « Mode automatique » suit l'apparence de l'appareil ; désactivé, il permet de choisir le mode clair ou sombre.
 
 ## 10. Tests libres et mémorisation
 
@@ -110,7 +119,9 @@ Les tests libres et les révisions programmées alimentent le même état de mé
 - **Échec** (QCM faux, question ouverte « À revoir » ou « Difficile ») : la carte est rapprochée (revue le lendemain), quelle que soit son échéance.
 - **Question ouverte « Correct » ou « Facile »** : la carte progresse sur l'échelle correspondante si elle est proche de son échéance, c'est-à-dire due ou dans le dernier quart de son intervalle (par exemple 7 jours avant pour un intervalle de 30 jours). Plus tôt, la réussite est sans effet.
 - **QCM juste** : la carte progresse d'un palier « Correct » seulement si son échéance est atteinte. Plus tôt, la réussite est sans effet.
-- **Carte nouvelle** : un échec la fait revoir le lendemain ; une première réussite la programme à trois jours. Elle n'est plus « nouvelle » en révision et ne consomme pas le quota du jour.
+- **Carte jamais révisée** (v1.3) : elle n'entre pas tout de suite dans les révisions. Ratée, elle passe en tête des nouvelles cartes et arrive dès la prochaine révision ; réussie, cette réponse compte comme sa première bonne réponse, si bien qu'une réussite en révision un autre jour la fait directement passer au palier suivant. Le temps passé en test libre ne compte pas dans le temps de révision du jour.
+- **Notions déjà bien retenues** (v1.3) : quand plusieurs cartes d'une notion ont été retrouvées après deux semaines ou plus, les nouvelles cartes de cette notion peuvent revenir moins souvent dès leur première série de deux bonnes réponses. Une carte ratée ensuite reprend le rythme normal. L'application vérifie d'elle-même que ces cartes restent bien retenues.
+- **Carte modifiée ou réimportée** (v1.3) : l'application décide seule, sans rien demander. Une correction légère (faute de frappe, ponctuation, mot remplacé) ne change rien à la progression ; un nombre, un signe ou un opérateur modifié n'est jamais traité comme une correction légère. Une question reformulée, ou une réponse corrigée, revient le lendemain pour vérification : réussie, la carte reprend sa place ; ratée, elle repart normalement. Une question entièrement différente repart comme nouvelle carte, et ce que vous saviez de sa notion reste compté.
 - **Une seule évaluation compte par carte et par jour.** Répéter une question le même jour ne la fait pas progresser davantage ; un échec, en revanche, remplace une réussite du jour. Une révision programmée faite après un test libre le même jour remplace l'évaluation du test.
 - Les évaluations antérieures à cette version ne sont pas recalculées. Les tests libres ne comptent pas dans la régularité de l'Accueil.
 

@@ -1,10 +1,12 @@
 {
   "name": "flashcards-ena",
-  "version": "1.2.0",
+  "version": "1.3.0",
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview",
+    "build:revue": "tsc --noEmit && vite build --mode revue --outDir dist-revue",
+    "revue": "npm run build:revue && vite preview --outDir dist-revue",
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
     "fixtures": "node scripts/generate-fixtures.mjs",

@@ -12,7 +12,8 @@ import * as repo from '../storage/repo';
 import { buildTaxonomy, nodeIdFor, pathInScope, pathKeyOf, ROOT_ID } from '../taxonomy/tree';
 import { resolveScope } from '../tests/selection';
 import { createSession, recordAnswer, selfEvaluate } from '../tests/session';
-import { newRemainingToday, planReview } from './queue';
+import { planDay } from './queue';
+import { previewPlan } from '../tests/dayPlan';
 import { startReviewAllStudied } from '../tests/studyAll';
 
 const D = '2026-10-30';
@@ -24,9 +25,7 @@ const M = { externalId: 0, matiere: 1, theme: 2, question: 3, reponse: 4 } as co
 async function preview(db: DB, nodeId: string) {
   const metas = await repo.loadAllMeta(db);
   const tax = buildTaxonomy(metas);
-  const states = await repo.loadReviewStates(db);
-  const remaining = newRemainingToday(await repo.countIntroducedOn(db, D), await repo.getNewPerDay(db));
-  return planReview(resolveScope({ kind: 'node', nodeId }, tax, metas), states, D, remaining);
+  return previewPlan(db, resolveScope({ kind: 'node', nodeId }, tax, metas), D);
 }
 const launch = (db: DB, nodeId: string, expectedQueue: readonly string[], confirmedReplace: readonly string[] = []) =>
   startReviewAllStudied(db, { nodeId, scopeLabel: 'x', expectedQueue, confirmedReplace, today: D, now: NOW });
@@ -108,7 +107,7 @@ describe('I1 — le périmètre est reconstruit depuis la base au lancement', ()
 
   it('équivalence avec l’arbre affiché, pour chaque niveau d’une bibliothèque avec et sans leçons', async () => {
     const db = await openFlashcardsDb(`v022-${++n}`);
-    await repo.setNewPerDay(db, 999);
+    await repo.setDailyMinutes(db, 240);
     for (const f of ['anglais_fictif.csv', 'mini_reference_fictif.csv']) {
       const p = parseCsvBytes(new Uint8Array(readFileSync(new URL(`../../fixtures/${f}`, import.meta.url))));
       await repo.commitImport(db, { kind: 'new', name: f }, f, buildCards(p.rows, autoDetectMapping(p.headers), {}, { rowNumbers: p.rowNumbers }).drafts);
@@ -117,7 +116,7 @@ describe('I1 — le périmètre est reconstruit depuis la base au lancement', ()
     const tax = buildTaxonomy(metas);
     expect(tax.byId.size).toBeGreaterThan(30);
     for (const nodeId of tax.byId.keys()) {
-      const expected = planReview(resolveScope({ kind: 'node', nodeId }, tax, metas), new Map(), D, 999).queue;
+      const expected = planDay(resolveScope({ kind: 'node', nodeId }, tax, metas), new Map(), D, { dailyMinutes: 240, remaining: 240, newToday: 0 }).queue;
       const res = await launch(db, nodeId, [...expected, 'force-un-écart']);
       expect(res.status).toBe('changed');
       if (res.status === 'changed') expect(res.plan.queue).toEqual(expected);

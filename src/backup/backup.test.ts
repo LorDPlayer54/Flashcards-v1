@@ -10,7 +10,8 @@ import { nodeIdFor, ROOT_ID } from '../taxonomy/tree';
 import { advance, createSession, recordAnswer, selfEvaluate, withDeadline, pauseSession } from '../tests/session';
 import { SessionController } from '../tests/sessionController';
 import { backupChecksum, BACKUP_FORMAT, countsOf, parseBackup, withBackupMark, type BackupData } from './archive';
-import { backupFileName, buildBackup, customBackupName, readAllData } from './export';
+import { buildBackup, readAllData } from './export';
+import { BACKUP_FILE_NAME, SAFETY_FILE_NAME } from './saveBackup';
 import { restoreBackup, RestoreVerificationError } from './restore';
 
 const D = '2026-11-02';
@@ -66,7 +67,7 @@ async function richLibrary(name = `backup-${++n}`) {
   await repo.startNewSession(db, s, NOW);
   s = pauseSession(advance(recordAnswer(s, id('C3'), selfEvaluate('hard', NOW)), NOW), NOW);
   await repo.saveSessionTransition(db, { ...s, revision: 1 });
-  await repo.setNewPerDay(db, 15);
+  await repo.setDailyMinutes(db, 45);
   await repo.setSetting(db, 'appearance', { theme: 'dark', text: 'large' });
   return { db, collectionId: imp.collectionId, id };
 }
@@ -98,7 +99,7 @@ describe('sauvegarde et restauration : aller-retour', () => {
     const paused = (await repo.getInProgressSessions(fresh))[0]!;
     expect(paused).toMatchObject({ pausedAt: NOW, currentIndex: 1 });
     expect(await repo.getLabelRules(fresh)).toHaveLength(1);
-    expect(await repo.getNewPerDay(fresh)).toBe(15);
+    expect(await repo.getDailyMinutes(fresh)).toBe(45);
     expect((await repo.getReviewState(fresh, id('C2')))!.intervalDays).toBe(3);
   });
 
@@ -313,17 +314,9 @@ describe('volume', () => {
   }, 120_000);
 });
 
-describe('nom du fichier de sauvegarde (refonte Plus V2)', () => {
-  const now = new Date(2026, 10, 4, 9, 5);
-  it('nom par défaut inchangé', () => {
-    expect(backupFileName(now)).toBe('flashcards-sauvegarde-2026-11-04-0905.json');
-  });
-  it('nom personnalisé, date facultative, extension unique', () => {
-    expect(customBackupName('Révisions ENA', true, now)).toBe('Revisions ENA-2026-11-04-0905.json');
-    expect(customBackupName('Sœur ①', false, now)).toBe('Soeur.json');
-    expect(customBackupName('mon/fichier:test.JSON', false, now)).toBe('mon-fichier-test.json');
-    expect(customBackupName('copie.json.json', false, now)).toBe('copie.json');
-    expect(customBackupName('   ', false, now)).toBe('flashcards-sauvegarde.json');
-    expect(customBackupName('..', true, now)).toBe('flashcards-sauvegarde-2026-11-04-0905.json');
+describe('nom du fichier de sauvegarde', () => {
+  it('v1.3 (lot C) : un seul nom, sans date ni réglage ; la copie avant restauration a son propre nom', () => {
+    expect(BACKUP_FILE_NAME).toBe('flashcards-sauvegarde.json');
+    expect(SAFETY_FILE_NAME).toBe('flashcards-avant-restauration.json');
   });
 });

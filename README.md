@@ -1,10 +1,25 @@
-# Flashcard — version 1.2.0
+# Flashcard : version 1.3.0
+
+## Nouveautés de la version 1.3.0
+
+- **Temps de révision quotidien** : un seul réglage, en minutes, demandé au premier lancement (et une fois après la mise à jour). Chaque carte compte pour 1 minute, reprises comprises ; le temps choisi est respecté chaque jour, éventuellement en plusieurs séances. Une fois le temps atteint, l'écran « Révision du jour terminée » s'affiche ; le test libre reste accessible. Le réglage « Nouvelles cartes par jour » disparaît.
+- **Mémorisation** : rappels plus espacés pour les cartes bien sues, réussite tardive mieux prise en compte, notions nouvelles proposées d'abord, accélération des cartes d'une notion déjà maîtrisée. L'historique des révisions est rattaché à la notion de chaque carte, y compris l'historique antérieur à la mise à jour. Les tests libres alimentent la mémorisation en tenant compte de la maîtrise de la notion.
+- **Cartes modifiées ou réimportées** : l'application décide seule, sans question. Une correction légère ne change rien à la progression ; une question reformulée revient le lendemain pour vérification ; une question entièrement différente repart comme nouvelle carte.
+- **Gestion des cartes** (Plus) : « Importer un CSV », « Créer ou modifier des cartes », « Collections » et « Gérer les libellés ». Le nouvel écran « Créer ou modifier des cartes » propose la création d'une carte, la recherche par mot-clé et le parcours Matière › Thème › Leçon › Notion ; une carte s'ouvre directement en modification, et le classement se choisit parmi les libellés existants ou avec « Nouveau libellé… ». Après l'enregistrement, l'écran revient au même niveau ou à la même recherche. La modification depuis la fiche d'une carte est conservée.
+- **Import de plusieurs fichiers en une fois** : tous les fichiers sont analysés puis importés ensemble ; un fichier déjà importé met à jour sa collection, sans suppression. Un fichier qui demande un choix est proposé ensuite, un par un.
+- **Sauvegarde unique** : un bouton « Sauvegarder mes données », un fichier `flashcards-sauvegarde.json` remplacé à chaque fois, daté en tête. Chrome : emplacement choisi une fois (« Changer l'emplacement » pour en changer) ; iPhone : « Enregistrer dans Fichiers » ; ailleurs, téléchargement. Résultat affiché en une ligne. Confirmation demandée si la nouvelle sauvegarde contient nettement moins de données ; copie distincte possible avant une restauration.
+- **Interface** : Réglages, Collections (suppression par collection), Recherche et Libellés alignés sur les maquettes ; bouton Retour encadré qui ramène à l'écran d'origine ; outils de la bibliothèque en tuiles ; chevrons de dépliage communs ; réglage système « Réduire les animations » respecté.
+- **Thèmes saisonniers** : Noël gourmand du 1er au 29 décembre 2026, Réveillon les 30 et 31 décembre 2026, retour au thème par défaut le 1er janvier 2027, sans reconduction automatique. Couche visuelle uniquement, préférence Auto / Clair / Sombre conservée.
+- **Données** : base IndexedDB `flashcards-ena` en version 5 (migrations additives), format de sauvegarde 3 inchangé ; les sauvegardes des versions précédentes restent lues. Identifiants techniques historiques inchangés : la mise à jour depuis la 1.2.0 conserve cartes, progression, historique, réglages et programme étudié.
+
+Validation, vérifications et procédure de publication : `docs/PASSATION_FINALE_1.3.0.md`.
+
 
 ## Évolutions fonctionnelles après la refonte (branche `refonte-uxui`)
 
 Les tests libres alimentent désormais la répétition espacée, avec des règles prudentes (échecs pris en compte immédiatement, réussites seulement près de l'échéance, une évaluation par carte et par jour) ; chronomètre automatique et non bloquant en révision (1 minute par carte) ; bouton « Suivant » après l'autoévaluation ; barre du navigateur accordée au thème effectif. Règles détaillées dans `src/review/schedule.ts` et `docs/GUIDE_UTILISATEUR.md`, section 10.
 
-## Nouveautés de la version 1.2.0
+## Nouveautés de la version 1.2.0 (rappel)
 
 - Nom affiché : **Flashcard** (interface, onglet, manifeste PWA, messages, guide). Les identifiants techniques sont inchangés : base IndexedDB `flashcards-ena`, clés de stockage, cache du service worker, `id`/`scope`/`start_url` du manifeste, format des sauvegardes. Une installation existante est mise à jour sans perte de données ; le nom sous l'icône peut ne changer qu'après réinstallation selon le système.
 - Recherche V1 : présentation compacte, extraits contextuels et surlignage des termes (rendu en texte, sans HTML injecté).
@@ -15,7 +30,7 @@ Les tests libres alimentent désormais la répétition espacée, avec des règle
 
 ## Publication (GitHub Pages)
 
-Le workflow `.github/workflows/deploy.yml` publie à chaque envoi sur la branche **`main`** (ou à la demande depuis l'onglet Actions). Le dépôt local livré n'a pas de dépôt distant et contient `master` (1.1.0) et `refonte-uxui` (1.2.0) : procédure complète dans `docs/PASSATION_FINALE_1.2.0.md`. Rien n'est publié tant que cet envoi n'a pas été fait.
+Le workflow `.github/workflows/deploy.yml` publie à chaque envoi sur la branche **`main`** (ou à la demande depuis l'onglet Actions), après le contrôle des données privées, les types, la génération des CSV fictifs (`npm run fixtures`), les tests et la construction. Procédure de la 1.3.0 : `docs/PASSATION_FINALE_1.3.0.md`. Rien n'est publié tant que cet envoi n'a pas été fait.
 
 ## Refonte de l'interface (branche `refonte-uxui`)
 

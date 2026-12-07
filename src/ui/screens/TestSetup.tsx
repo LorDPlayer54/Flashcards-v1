@@ -14,7 +14,7 @@ import {
   type TestFilters,
 } from '../../domain/types';
 import { loadCorrectionPref } from '../../settings/preferences';
-import { getInProgressSessions, getSetting, setSetting, startTestSession } from '../../storage/repo';
+import { getInProgressSessions, getSession, getSetting, setSetting, startTestSession } from '../../storage/repo';
 import { pathKeyOf, ROOT_ID } from '../../taxonomy/tree';
 import {
   activeDimensions,
@@ -28,14 +28,15 @@ import {
   scopeLabelOf,
   statesViewOf,
 } from '../../tests/selection';
-import { createSession } from '../../tests/session';
+import { createSession, partitionAvailable, summarize } from '../../tests/session';
 import { useApp } from '../AppContext';
-import { ChipGroup, confirmReplace, ErrorNotice, Icon, plural, Segmented, Switch, TopBar } from '../components/common';
+import { ChipGroup, confirmReplace, ErrorNotice, Icon, plural, Segmented, Switch, TopBar, Disclosure } from '../components/common';
 import { monogramOf, monogramsFor } from '../monogram';
 import { ScopePicker } from '../components/ScopePicker';
-import { libraryHref, navigate, type Route } from '../router';
+import { href, libraryHref, navigate, type Route } from '../router';
 import { previewRefreshPhase, type LibraryReload } from '../previewRefresh';
 import { useReviewData } from '../useReview';
+import { Mark, Marks } from '../../theme/SeasonArt';
 
 type CountChoice = '10' | '20' | '30' | 'all' | 'custom';
 type TimerChoice = 'off' | 'elapsed' | 'limit';
@@ -65,6 +66,34 @@ export function TestSetup({ route }: { route: Route }) {
   }, [route, pendingScope]);
   const [scope, setScope] = useState<ScopeSpec | null>(initialScope);
   const [picking, setPicking] = useState(false);
+  // Retours du 7 décembre : sélection arrivée après l'affichage, ou recalculée depuis le bilan d'origine (erreurs d'une
+  // séance, ?s=…) quand la page a été rechargée sans elle ; l'écran « sélection expirée » ne reste qu'en dernier recours.
+  const fromSession = route.query.get('from') === 'selection' ? route.query.get('s') : null;
+  const [recovering, setRecovering] = useState(Boolean(fromSession && !initialScope));
+  useEffect(() => {
+    if (scope || route.query.get('from') !== 'selection') return;
+    if (initialScope) {
+      setScope(initialScope);
+      setRecovering(false);
+      return;
+    }
+    if (!fromSession) return;
+    let alive = true;
+    setRecovering(true);
+    getSession(db, fromSession)
+      .then((s) => {
+        if (!alive) return;
+        const ids = s ? partitionAvailable(summarize(s).errorIds, new Set(metas.map((m) => m.cardId))).available : [];
+        if (s && ids.length > 0) setScope({ kind: 'cards', cardIds: ids, label: `Erreurs — ${s.scopeLabel}` });
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        if (alive) setRecovering(false);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [scope, initialScope, fromSession, route, db, metas]);
 
   // Réglages : ceux d'un test à refaire, sinon valeurs par défaut (puis préférences enregistrées, voir plus bas)
   const pre = pendingConfig;
@@ -155,10 +184,19 @@ export function TestSetup({ route }: { route: Route }) {
   const backLabel = fromHome ? 'Accueil' : scope?.kind === 'node' ? 'Bibliothèque' : 'Retour';
 
   if (!scope) {
+    if (recovering) return <div className="page center muted">Chargement…</div>;
     return (
       <div className="page">
-        <TopBar title="Lancer un test" back="#/" />
-        <p className="notice">La sélection a expiré (page rechargée). Relancez-la depuis la recherche ou le bilan du test.</p>
+        <TopBar title="Test libre" back={() => window.history.back()} backLabel="Retour" />
+        <section className="card-block empty-state">
+          <p className="strong">Cette sélection n'est plus disponible.</p>
+          <a className="btn primary block" href={href('test/setup', { n: ROOT_ID })}>
+            Préparer un test libre
+          </a>
+          <a className="btn secondary block" href={href('')}>
+            Revenir à l'accueil
+          </a>
+        </section>
       </div>
     );
   }
@@ -302,10 +340,12 @@ export function TestSetup({ route }: { route: Route }) {
           <button type="button" className="link-btn" onClick={() => setPicking(true)}>
             Modifier
             <Icon name="arrow" />
+            <Mark name="cookie" className="link-mark" />
           </button>
         )}
       </div>
       <section className="scope-card" aria-live="polite">
+        <Marks names={['cane', 'biscuit']} className="scope-art" />
         <p className="scope-eyebrow">Cartes pour votre test</p>
         <p className="scope-figure">
           <strong className={eligible.length === 0 ? 'scope-number empty' : 'scope-number'}>{eligible.length}</strong>
@@ -571,7 +611,7 @@ export function TestSetup({ route }: { route: Route }) {
             </b>
             <small>Difficulté, type pédagogique et maîtrise</small>
           </span>
-          <Icon name="chevron" />
+          <Disclosure open={false} className="follows-details" />
         </summary>
         <div className="facets">
           <p className="help">Plusieurs choix d'un même filtre s'additionnent ; des filtres différents se cumulent. Aucun choix = pas de filtre.</p>

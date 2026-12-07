@@ -1,5 +1,7 @@
 // Tests de non-régression v0.2.1 : lancement revalidé, changement de jour, annulation intégrale d'une transaction
 // qui échoue en cours de route, compteur de reprises, règle du quota après réinitialisation.
+// v1.3 : le quota de nouvelles cartes est remplacé par le temps de révision par jour (1 minute par passage) ; les tests
+// du quota sont transposés au temps du jour.
 import 'fake-indexeddb/auto';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { CardMeta, TestSession } from '../domain/types';
@@ -11,8 +13,8 @@ import { resolveScope } from '../tests/selection';
 import { advance, createSession, currentAnswer, gradeMcq, progressOf, rateMcq, recordAnswer, selfEvaluate } from '../tests/session';
 import { SessionController } from '../tests/sessionController';
 import { msUntilNextDay, watchLocalDay } from './dayWatch';
-import { newRemainingToday, planReview } from './queue';
 import { addDays } from './schedule';
+import { previewPlan } from '../tests/dayPlan';
 import { startReviewAllStudied } from '../tests/studyAll';
 
 const D = '2026-10-30';
@@ -40,9 +42,7 @@ const mat = (label: string) => nodeIdFor([{ kind: 'matiere', label }]);
 
 /** Aperçu tel que l'écran le calcule (instantané) */
 async function preview(db: DB, scoped: CardMeta[], today = D) {
-  const states = await repo.loadReviewStates(db);
-  const remaining = newRemainingToday(await repo.countIntroducedOn(db, today), await repo.getNewPerDay(db));
-  return planReview(scoped, states, today, remaining);
+  return previewPlan(db, scoped, today);
 }
 
 /** Révise des cartes (toutes « Correct ») dans une séance enregistrée */
@@ -80,43 +80,42 @@ describe('Important 1 — lancement d’une révision revalidé dans la transact
     expect(await db.getAll('sessions')).toEqual(before); // aucune écriture
   });
 
-  it('quota global épuisé par une autre matière : l’ancienne sélection ne peut pas le dépasser', async () => {
+  it('v1.3 : temps du jour utilisé par une autre matière : l’ancienne sélection ne peut pas le dépasser', async () => {
     const { db, metas } = await setup();
-    await repo.setNewPerDay(db, 3);
+    await repo.setDailyMinutes(db, 5);
     const eco = scopeOf(metas, 'Économie');
     const staleEco = await preview(db, eco);
-    expect(staleEco.fresh).toHaveLength(3);
-    await review(db, (await preview(db, scopeOf(metas, 'Calcul'))).queue); // 3 cartes Calcul introduites
+    expect(staleEco.fresh).toHaveLength(4);
+    await review(db, (await preview(db, scopeOf(metas, 'Calcul'))).queue); // 4 minutes utilisées sur Calcul
+    await review(db, [eco[0]!.cardId]); // la 5e minute
     const res = await startReviewAllStudied(db, { nodeId: mat('Économie'), scopeLabel: 'Économie', expectedQueue: staleEco.queue, confirmedReplace: [], today: D });
     expect(res.status).toBe('changed');
-    if (res.status === 'changed') expect(res.plan.fresh).toEqual([]);
-    expect(await repo.countIntroducedOn(db, D)).toBe(3);
+    if (res.status === 'changed') expect(res.plan.queue).toEqual([]);
     // Nouvel essai avec l'aperçu actualisé : rien à réviser, aucune séance créée
     const again = await startReviewAllStudied(db, { nodeId: mat('Économie'), scopeLabel: 'Économie', expectedQueue: [], confirmedReplace: [], today: D });
     expect(again.status).toBe('empty');
   });
 
-  it('quota modifié dans « Plus » avant le clic : sélection refusée puis acceptée une fois actualisée', async () => {
+  it('v1.3 : temps du jour modifié dans « Plus » avant le clic : sélection refusée puis acceptée une fois actualisée', async () => {
     const { db, metas } = await setup();
-    const stale = await preview(db, metas); // 8 nouvelles (quota 20)
-    await repo.setNewPerDay(db, 2);
+    const stale = await preview(db, metas); // 8 nouvelles (60 minutes)
+    await repo.setDailyMinutes(db, 5);
     const res = await startReviewAllStudied(db, { nodeId: ROOT_ID, scopeLabel: 'Tout', expectedQueue: stale.queue, confirmedReplace: [], today: D });
     expect(res.status).toBe('changed');
     if (res.status !== 'changed') return;
-    expect(res.plan.queue).toHaveLength(2);
+    expect(res.plan.queue).toHaveLength(5);
     const ok = await startReviewAllStudied(db, { nodeId: ROOT_ID, scopeLabel: 'Tout', expectedQueue: res.plan.queue, confirmedReplace: [], today: D });
     expect(ok.status).toBe('started');
   });
 
   it('changement de jour entre l’aperçu et le clic : la carte devenue due est prise en compte', async () => {
     const { db, metas } = await setup();
-    await repo.setNewPerDay(db, 0);
     // Une carte notée « À revoir » hier → due aujourd'hui
     const s0 = createSession({ kind: 'node', nodeId: ROOT_ID }, 'x', { count: null, format: 'all', order: 'library' }, [metas[0]!.cardId], NOW, 'revision');
     await repo.startNewSession(db, s0, NOW);
     await new SessionController(s0, (x) => repo.saveRevisionTransition(db, x, addDays(D, -1))).apply(recordAnswer(s0, metas[0]!.cardId, selfEvaluate('again', NOW)));
-    const staleYesterday = await preview(db, metas, addDays(D, -1)); // aperçu calculé la veille : vide
-    expect(staleYesterday.queue).toEqual([]);
+    const staleYesterday = await preview(db, metas, addDays(D, -1)); // aperçu calculé la veille : la carte n'y est pas
+    expect(staleYesterday.queue).not.toContain(metas[0]!.cardId);
     const res = await startReviewAllStudied(db, { nodeId: ROOT_ID, scopeLabel: 'Tout', expectedQueue: staleYesterday.queue, confirmedReplace: [s0.sessionId], today: D });
     expect(res.status).toBe('changed');
     if (res.status === 'changed') expect(res.plan.due).toEqual([metas[0]!.cardId]);
@@ -212,14 +211,18 @@ describe('Important 2 — changement de jour sans navigation', () => {
     expect(f.timers).toHaveLength(1); // un seul minuteur, reprogrammé pour la nuit suivante
   });
 
-  it('à minuit, le quota et les cartes dues sont recalculés pour le nouveau jour', async () => {
+  it('v1.3 : à minuit, le temps du jour et les cartes dues sont recalculés pour le nouveau jour', async () => {
     const { db, metas } = await setup();
-    await repo.setNewPerDay(db, 2);
-    await review(db, (await preview(db, metas)).queue); // 2 nouvelles cartes introduites le 30, dues le 2 novembre
-    expect((await preview(db, metas, D)).queue).toEqual([]); // le 30 : quota épuisé
-    const next = await preview(db, metas, addDays(D, 1)); // le 31 : nouveau quota
-    expect(next.fresh).toHaveLength(2);
-    expect((await preview(db, metas, addDays(D, 3))).due).toHaveLength(2); // le 2 novembre : dues
+    await repo.setDailyMinutes(db, 5);
+    await review(db, (await preview(db, metas)).queue); // 5 nouvelles cartes le 30 (Correct : dues le 2 novembre)
+    expect((await preview(db, metas, D)).queue).toEqual([]); // le 30 : temps du jour fait
+    const next = await preview(db, metas, addDays(D, 1)); // le 31 : 5 nouvelles minutes
+    expect(next.fresh).toHaveLength(3); // les 3 dernières nouvelles cartes
+    expect(next.early).toHaveLength(2); // le reste du temps : révisions anticipées
+    const nov2 = await preview(db, metas, addDays(D, 3)); // le 2 novembre : 5 cartes dues
+    expect(nov2.fresh).toHaveLength(3); // minimum quotidien de nouvelles cartes, protégé
+    expect(nov2.due).toHaveLength(2);
+    expect(nov2.dueDeferred).toBe(3); // reportées au lendemain
   });
 });
 
@@ -286,25 +289,26 @@ describe('Mineur — compteur de progression pendant les reprises', () => {
   });
 });
 
-describe('Quota et réinitialisation à la réimportation (règle v0.2.1)', () => {
-  it('réinitialiser une carte étudiée aujourd’hui ne libère aucune place du quota', async () => {
+describe('Temps du jour et réinitialisation à la réimportation (règle v0.2.1, transposée en v1.3)', () => {
+  it('réinitialiser une carte étudiée aujourd’hui ne rend aucune minute du temps du jour', async () => {
     const { db } = await setup();
-    await repo.setNewPerDay(db, 1);
+    await repo.setDailyMinutes(db, 5);
     const col = (await repo.listCollections(db))[0]!;
     const metas = await repo.loadAllMeta(db);
     const plan = await preview(db, metas);
-    expect(plan.fresh).toHaveLength(1);
+    expect(plan.fresh).toHaveLength(5);
     await review(db, plan.fresh);
     const studied = plan.fresh[0]!;
     const ext = (await repo.getCard(db, studied))!.externalId!;
-    // Réimportation avec cette carte modifiée et sa mémorisation réinitialisée
-    const rows = (await repo.getCardsOfCollection(db, col.collectionId)).map((c) => [c.externalId!, c.matiere, c.question, c.externalId === ext ? 'R modifiée' : c.reponse]);
-    const res = await repo.commitImport(db, { kind: 'existing', collectionId: col.collectionId }, 'v2.csv', buildCards(rows, M, {}).drafts, NOW, { resetReviewFor: [studied] });
-    expect(res.reviewReset).toBe(1);
+    // Réimportation avec cette carte devenue une question entièrement différente (lot B : nouvelle question)
+    const rows = (await repo.getCardsOfCollection(db, col.collectionId)).map((c) =>
+      c.externalId === ext ? [c.externalId, c.matiere, 'Question entièrement nouvelle sur un autre sujet', 'Réponse sans rapport'] : [c.externalId!, c.matiere, c.question, c.reponse],
+    );
+    const res = await repo.commitImport(db, { kind: 'existing', collectionId: col.collectionId }, 'v2.csv', buildCards(rows, M, {}).drafts, NOW);
+    expect(res.replaced).toBe(1);
     expect(await repo.getReviewState(db, studied)).toBeUndefined();
-    expect(await repo.countIntroducedOn(db, D)).toBe(1); // toujours comptée
-    expect((await preview(db, metas)).queue).toEqual([]); // quota toujours épuisé aujourd'hui
-    expect((await preview(db, metas, addDays(D, 1))).fresh).toEqual([studied]); // redevenue nouvelle : proposée demain
+    expect((await preview(db, metas)).queue).toEqual([]); // temps du jour toujours fait aujourd'hui
+    expect((await preview(db, metas, addDays(D, 1))).fresh).toContain(studied); // redevenue nouvelle : proposée demain
   });
 });
 

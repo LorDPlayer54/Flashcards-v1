@@ -12,6 +12,7 @@ import { useApp } from '../AppContext';
 import { ErrorNotice, errorMessage, plural, TopBar } from '../components/common';
 import { RichText } from '../components/RichText';
 import { navigate } from '../router';
+import { Mark, SeasonBubble } from '../../theme/SeasonArt';
 
 const EVALS: SelfEval[] = ['again', 'hard', 'good', 'easy'];
 const PAGE = 20;
@@ -159,7 +160,9 @@ export function TestCorrection({ sessionId }: { sessionId: string }) {
               <p className="muted">Chargement… (ou carte supprimée depuis le test)</p>
             ) : (
               <>
-                <RichText text={c.question} className="question" />
+                <SeasonBubble mcq={c.formatQuestion === 'mcq'}>
+                  <RichText text={c.question} className="question" />
+                </SeasonBubble>
                 {c.options && (
                   <ol className="options readonly">
                     {c.options.map((o) => {
@@ -176,12 +179,16 @@ export function TestCorrection({ sessionId }: { sessionId: string }) {
                 )}
                 {a?.kind === 'mcq' && (
                   <p className={a.correct ? 'verdict ok' : 'verdict ko'}>
+                    <Mark name="macaron" className="tiny-mark" />
                     {a.correct ? 'Bonne réponse' : `Réponse incorrecte — la bonne réponse est ${c.correctOptionId})`}
                   </p>
                 )}
                 {c.formatQuestion !== 'mcq' && (
                   <>
-                    <h3 className="label">Réponse</h3>
+                    <h3 className="label">
+                      <Mark name="macaron" className="tiny-mark" />
+                      Réponse
+                    </h3>
                     <RichText text={c.reponse} className="answer" />
                   </>
                 )}

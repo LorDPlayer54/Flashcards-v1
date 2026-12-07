@@ -15,7 +15,7 @@ import { buildTaxonomy, nodeIdFor, ROOT_ID } from '../taxonomy/tree';
 import { applyFilters, drawCards, resolveScope } from '../tests/selection';
 import { advance, createSession, gradeMcq, rateMcq, recordAnswer, selfEvaluate } from '../tests/session';
 import { SessionController } from '../tests/sessionController';
-import { newRemainingToday, planReview } from './queue';
+import { passagesFromLog, planDay, remainingMinutes } from './queue';
 import { addDays } from './schedule';
 
 let n = 0;
@@ -187,24 +187,23 @@ describe('imports, suppressions et états de mémorisation', () => {
     const ctl = reviewCtl(db, r, D);
     for (const x of ['X1', 'X2', 'X3']) r = (await ctl.apply(advance(recordAnswer(r, ids[x]!, selfEvaluate('good', NOW)), NOW)) as { session: TestSession }).session;
 
-    // X1 et X2 modifiées ; réinitialisation demandée pour X1 et pour X3 (inchangée → ignorée)
+    // v1.3 (lot B) : X1 devient une autre question, X2 a sa réponse complétée, X3 est inchangée ; rien n'est demandé
     const v2 = buildCards(
       [
-        ['X1', 'Calcul', 'Q1', 'R1 corrigée'],
+        ['X1', 'Calcul', 'Une tout autre question', 'Une autre réponse'],
         ['X2', 'Calcul', 'Q2', 'R2 corrigée'],
         ['X3', 'Calcul', 'Q3', 'R3'],
       ],
       M,
       {},
     ).drafts;
-    const res = await repo.commitImport(db, { kind: 'existing', collectionId: out.collectionId }, 'v2.csv', v2, NOW, {
-      resetReviewFor: [ids['X1']!, ids['X3']!],
-    });
-    expect(res).toMatchObject({ updated: 2, unchanged: 1, reviewReset: 1 });
+    const res = await repo.commitImport(db, { kind: 'existing', collectionId: out.collectionId }, 'v2.csv', v2, NOW, { today: D });
+    expect(res).toMatchObject({ updated: 2, unchanged: 1, replaced: 1, toVerify: 1 });
     const states = await repo.loadReviewStates(db);
     expect(states.has(ids['X1']!)).toBe(false); // redevenue nouvelle
-    expect(states.get(ids['X2']!)).toMatchObject({ intervalDays: 3 }); // état conservé (choix par défaut)
-    expect(states.get(ids['X3']!)).toMatchObject({ intervalDays: 3 }); // inchangée : jamais réinitialisée
+    expect(states.get(ids['X2']!)).toMatchObject({ intervalDays: 3, checkDay: addDays(D, 1) }); // niveau conservé, vérifiée demain
+    expect(states.get(ids['X3']!)).toMatchObject({ intervalDays: 3 }); // inchangée
+    expect(states.get(ids['X3']!)!.checkDay).toBeUndefined();
     expect(await repo.getReviewLogForCard(db, ids['X1']!)).toHaveLength(1); // historique conservé
   });
 
@@ -251,7 +250,7 @@ describe('migration v2 → v3 et export', () => {
     v2.close();
 
     const db = await openFlashcardsDb(name);
-    expect(db.version).toBe(3);
+    expect(db.version).toBe(5); // v1.3 : v4 (historique par notion), v5 (magasin propre à l'appareil)
     expect(await db.get('cards', 'c1')).toEqual(card);
     expect(await db.get('sessions', 's1')).toEqual(session);
     expect(await db.count('collections')).toBe(1);
@@ -277,13 +276,15 @@ describe('migration v2 → v3 et export', () => {
     expect(b.reviewStates[0]).toMatchObject({ cardId: id, intervalDays: 7 });
   });
 
-  it('nouvelles cartes par jour : 20 par défaut, modifiable, valeurs invalides refusées', async () => {
+  it('v1.3 : temps de révision par jour : jamais choisi au départ, modifiable, valeurs invalides refusées', async () => {
     const db = await fresh();
-    expect(await repo.getNewPerDay(db)).toBe(20);
-    await repo.setNewPerDay(db, 5);
-    expect(await repo.getNewPerDay(db)).toBe(5);
-    await expect(repo.setNewPerDay(db, -1)).rejects.toThrow();
-    await expect(repo.setNewPerDay(db, 2.5)).rejects.toThrow();
+    expect(await repo.getDailyMinutes(db)).toBeNull();
+    await repo.setDailyMinutes(db, 45);
+    expect(await repo.getDailyMinutes(db)).toBe(45);
+    await expect(repo.setDailyMinutes(db, 4)).rejects.toThrow();
+    await expect(repo.setDailyMinutes(db, 241)).rejects.toThrow();
+    await expect(repo.setDailyMinutes(db, 2.5)).rejects.toThrow();
+    expect(await repo.getDailyMinutes(db)).toBe(45);
   });
 });
 
@@ -295,12 +296,11 @@ describe('recette du lot 2 (cahier des charges)', () => {
     await repo.commitImport(db, { kind: 'new', name: 'Mini' }, 'mini.csv', buildCards(ref.rows, autoDetectMapping(ref.headers), {}, { rowNumbers: ref.rowNumbers }).drafts);
     await importRows(db, [['A1', 'Anglais', 'Q a1', 'R'], ['A2', 'Anglais', 'Q a2', 'R'], ['E1', 'Économie', 'Q e1', 'R'], ['E2', 'Économie', 'Q e2', 'R']], 'AE');
 
-    // Jour 1 : séance « Réviser aujourd'hui » sur toute la bibliothèque, plafond 4 nouvelles cartes
-    await repo.setNewPerDay(db, 4);
+    // Jour 1 : séance « Réviser aujourd'hui » sur toute la bibliothèque, 4 minutes (v1.3 : temps du jour)
     let metas = await repo.loadAllMeta(db);
     let tax = buildTaxonomy(metas);
     let states = await repo.loadReviewStates(db);
-    const plan1 = planReview(resolveScope({ kind: 'node', nodeId: ROOT_ID }, tax, metas), states, D, newRemainingToday(await repo.countIntroducedOn(db, D), await repo.getNewPerDay(db)));
+    const plan1 = planDay(resolveScope({ kind: 'node', nodeId: ROOT_ID }, tax, metas), states, D, { dailyMinutes: 4, remaining: 4, newToday: 0 });
     expect(plan1.due).toEqual([]);
     expect(plan1.fresh).toHaveLength(4);
     const matieres = new Set(plan1.fresh.map((id) => metas.find((m) => m.cardId === id)!.matiere));
@@ -325,8 +325,8 @@ describe('recette du lot 2 (cahier des charges)', () => {
     expect(states.size).toBe(4);
     const dueDays = [...states.values()].map((x) => x.dueDay).sort();
     expect(dueDays.every((d) => d > D)).toBe(true);
-    // Le plafond du jour est atteint : plus aucune nouvelle carte aujourd'hui, dans aucun périmètre
-    expect(newRemainingToday(await repo.countIntroducedOn(db, D), 4)).toBe(0);
+    // Le temps du jour est fait (4 passages et 1 reprise) : plus rien aujourd'hui, dans aucun périmètre
+    expect(remainingMinutes(4, passagesFromLog(await db.getAllFromIndex('reviewLog', 'byDay', D), D))).toBe(0);
 
     // Fermeture / réouverture
     db.close();
@@ -350,11 +350,12 @@ describe('recette du lot 2 (cahier des charges)', () => {
 
     // Le lendemain : les cartes « Difficile » et « À revoir » (J+1) sont dues, ciblées par matière
     const tomorrow = addDays(D, 1);
-    const plan2 = planReview(resolveScope({ kind: 'node', nodeId: ROOT_ID }, tax, metas), reopened, tomorrow, 0);
+    const day = { dailyMinutes: 60, remaining: 60, newToday: 0 };
+    const plan2 = planDay(resolveScope({ kind: 'node', nodeId: ROOT_ID }, tax, metas), reopened, tomorrow, day);
     expect(plan2.due.length).toBeGreaterThanOrEqual(1);
     expect(plan2.due.every((id) => reopened.get(id)!.dueDay <= tomorrow)).toBe(true);
     const anglais = nodeIdFor([{ kind: 'matiere', label: 'Anglais' }]);
-    const planAnglais = planReview(resolveScope({ kind: 'node', nodeId: anglais }, tax, metas), reopened, addDays(D, 30), 0);
+    const planAnglais = planDay(resolveScope({ kind: 'node', nodeId: anglais }, tax, metas), reopened, addDays(D, 30), day);
     expect(planAnglais.due.every((id) => metas.find((m) => m.cardId === id)!.matiere === 'Anglais')).toBe(true);
   });
 });

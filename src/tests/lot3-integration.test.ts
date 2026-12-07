@@ -10,7 +10,8 @@ import { buildCards } from '../imports/buildCards';
 import { analyseFile } from '../imports/importFlow';
 import { parseCsvBytes } from '../imports/csvParse';
 import { contentFromForm, formFromCard } from '../library/cardForm';
-import { newRemainingToday, planReview } from '../review/queue';
+import { planDay } from '../review/queue';
+import { previewPlan } from './dayPlan';
 import { addDays } from '../review/schedule';
 import { activity, collectAnswers, levelCounts, resultStats, sessionHistory, weakSpots } from '../statistics/stats';
 import { openFlashcardsDb, type DB } from '../storage/db';
@@ -58,9 +59,7 @@ async function byExt(db: DB): Promise<Record<string, Card>> {
 type Decision = SelfEval | 'wrong';
 async function runRevision(db: DB, nodeId: string, plan: Record<string, { first: Decision; repeat?: Decision }>, now: string) {
   const metas = await repo.loadAllMeta(db);
-  const states = await repo.loadReviewStates(db);
-  const remaining = newRemainingToday(await repo.countIntroducedOn(db, D0), await repo.getNewPerDay(db));
-  const preview = planReview(resolveScope({ kind: 'node', nodeId }, buildTaxonomy(metas), metas), states, D0, remaining);
+  const preview = await previewPlan(db, resolveScope({ kind: 'node', nodeId }, buildTaxonomy(metas), metas), D0);
   const res = await startReviewAllStudied(db, { nodeId, scopeLabel: 'Calcul', expectedQueue: preview.queue, confirmedReplace: [], today: D0, now });
   if (res.status !== 'started') throw new Error(res.status);
   const cards = Object.fromEntries((await db.getAll('cards')).map((c) => [c.cardId, c]));
@@ -121,15 +120,17 @@ describe('recette intégrée du lot 3', () => {
 
     // ---------- 2. Modification de cartes déjà révisées (3B) ----------
     let cards = await byExt(db);
+    // v1.3 (lot B) : effet décidé automatiquement. Réponse complétée : vérification le lendemain ; autre exercice : nouvelle question
     const keep = contentFromForm({ ...formFromCard(cards.F1!), reponse: '2/4, soit 1/2' }, cards.F1!);
-    const reset = contentFromForm({ ...formFromCard(cards.G1!), question: 'Simplifier 2/4 (forme irréductible).' }, cards.G1!);
+    const reset = contentFromForm({ ...formFromCard(cards.G1!), question: 'Simplifier 9/15.', reponse: '3/5' }, cards.G1!);
     if (!keep.ok || !reset.ok) throw new Error('formulaire');
-    expect([keep.majorChange, reset.majorChange]).toEqual([true, true]);
-    await repo.updateCard(db, { cardId: ids0.F1!, expectedUpdatedAt: cards.F1!.updatedAt, content: keep.content, resetReview: false, now: iso(T0 + 1000) });
-    await repo.updateCard(db, { cardId: ids0.G1!, expectedUpdatedAt: cards.G1!.updatedAt, content: reset.content, resetReview: true, now: iso(T0 + 1000) });
+    expect([keep.change, reset.change]).toEqual(['reworded', 'different']);
+    await repo.updateCard(db, { cardId: ids0.F1!, expectedUpdatedAt: cards.F1!.updatedAt, content: keep.content, now: iso(T0 + 1000), today: D0 });
+    await repo.updateCard(db, { cardId: ids0.G1!, expectedUpdatedAt: cards.G1!.updatedAt, content: reset.content, now: iso(T0 + 1000), today: D0 });
     const states2 = await repo.loadReviewStates(db);
-    expect(states2.get(ids0.F1!)).toEqual(states1.get(ids0.F1!)); // conservé
-    expect(states2.has(ids0.G1!)).toBe(false); // réinitialisé
+    const f1 = states1.get(ids0.F1!)!;
+    expect(states2.get(ids0.F1!)).toEqual(f1.dueDay > addDays(D0, 1) ? { ...f1, checkDay: addDays(D0, 1) } : f1); // niveau conservé
+    expect(states2.has(ids0.G1!)).toBe(false); // nouvelle question
     expect(await db.getAll('reviewLog')).toEqual(log1); // historique intact
 
     // ---------- 3. Fusion « Fraction » + « Fractions » → « Fractions » (3B) ----------
@@ -143,7 +144,12 @@ describe('recette intégrée du lot 3', () => {
     expect(Object.fromEntries(Object.entries(cards).map(([k, c]) => [k, c.cardId]))).toEqual(ids0);
     expect(cards.F1).toMatchObject({ theme: 'Fractions', reponse: '2/4, soit 1/2' });
     expect(await repo.loadReviewStates(db)).toEqual(states2);
-    expect(await db.getAll('reviewLog')).toEqual(log1);
+    // v1.3 (I4) : historique intact, sauf la notion de chaque ligne (champ `unit`), qui suit la fusion
+    const log3 = await db.getAll('reviewLog');
+    const withoutUnit = (l: typeof log1) => l.map(({ unit: _u, ...rest }) => rest);
+    expect(withoutUnit(log3)).toEqual(withoutUnit(log1));
+    const pathOf = new Map(Object.values(cards).map((c) => [c.cardId, c.pathKey]));
+    expect(log3.every((l) => l.unit === pathOf.get(l.cardId))).toBe(true);
 
     // ---------- 4. Réimportation du fichier d'origine (lot 1 + règles de fusion) ----------
     const analysis = await analyseFile(
@@ -155,17 +161,18 @@ describe('recette intégrée du lot 3', () => {
     expect(analysis.remapped).toBe(2);
     // Seules les deux cartes modifiées dans l'application diffèrent du fichier
     expect(analysis.plan.toUpdate.map((u) => u.existing.externalId).sort()).toEqual(['F1', 'G1']);
-    expect(analysis.plan.toUpdate.every((u) => u.majorChange && u.existing.editedAt)).toBe(true);
+    expect(analysis.plan.toUpdate.every((u) => u.change !== 'none' && u.existing.editedAt)).toBe(true);
     expect(analysis.plan).toMatchObject({ toAdd: [], unchanged: 8 });
-    const re = await repo.commitImport(db, { kind: 'existing', collectionId }, 'banque.csv', drafts(), iso(T0 + 3000), { resetReviewFor: [] });
-    expect(re).toMatchObject({ added: 0, updated: 2, unchanged: 8, reviewReset: 0 });
+    const re = await repo.commitImport(db, { kind: 'existing', collectionId }, 'banque.csv', drafts(), iso(T0 + 3000), { today: D0 });
+    // F1 : réponse d'origine, vérification déjà prévue ; G1 : retour à la question d'origine, nouveau remplacement
+    expect(re).toMatchObject({ added: 0, updated: 2, unchanged: 8, replaced: 1, toVerify: 1 });
     cards = await byExt(db);
     expect(Object.values(cards).filter((c) => c.theme === 'Fraction')).toEqual([]); // la fusion tient
     expect(cards.F1).toMatchObject({ theme: 'Fractions', reponse: '1/2', cardId: ids0.F1 }); // version du fichier
     expect(cards.F1!.editedAt).toBeUndefined();
     const states4 = await repo.loadReviewStates(db);
     expect(states4).toEqual(states2);
-    expect(await db.getAll('reviewLog')).toEqual(log1);
+    expect(await db.getAll('reviewLog')).toEqual(log3);
 
     // ---------- 5. Test libre après reclassement (3A, revalidé) ----------
     const learningCfg: TestConfig = {
@@ -226,7 +233,7 @@ describe('recette intégrée du lot 3', () => {
     expect(ended.pausedAt).toBeUndefined();
     // Le test libre n'a touché ni aux échéances ni à l'historique
     expect(await repo.loadReviewStates(db)).toEqual(states4);
-    expect(await db.getAll('reviewLog')).toEqual(log1);
+    expect(await db.getAll('reviewLog')).toEqual(log3);
 
     // ---------- 7. Statistiques après ces opérations (3B) ----------
     const metas7 = await repo.loadAllMeta(db);
@@ -236,9 +243,9 @@ describe('recette intégrée du lot 3', () => {
     const facts = collectAnswers(sessions, dayOf);
     // Jour même : 7 cartes étudiées (G1 réinitialisée), aucune due
     expect(levelCounts(metas7, states7, D0)).toEqual({ cards: 10, studied: 7, fresh: 3, due: 0, mastered: 0 });
-    // Lendemain : F2 et G4 (À revoir) dues ; G1 n'est pas due (nouvelle)
-    expect(levelCounts(metas7, states7, addDays(D0, 1))).toEqual({ cards: 10, studied: 7, fresh: 3, due: 2, mastered: 0 });
-    expect(levelCounts(cardsUnder(tax7, metas7, fractions), states7, addDays(D0, 1))).toEqual({ cards: 6, studied: 5, fresh: 1, due: 2, mastered: 0 });
+    // Lendemain : F2 et G4 (À revoir) dues, F1 à vérifier (réponse modifiée, lot B) ; G1 n'est pas due (nouvelle)
+    expect(levelCounts(metas7, states7, addDays(D0, 1))).toEqual({ cards: 10, studied: 7, fresh: 3, due: 3, mastered: 0 });
+    expect(levelCounts(cardsUnder(tax7, metas7, fractions), states7, addDays(D0, 1))).toEqual({ cards: 6, studied: 5, fresh: 1, due: 3, mastered: 0 });
     expect(tax7.byId.has(fraction)).toBe(false);
     // Réponses : 8 premiers passages de la révision + 1 réponse du test libre (la réponse tardive n'existe pas)
     expect(resultStats(facts)).toEqual({
@@ -255,9 +262,9 @@ describe('recette intégrée du lot 3', () => {
       ['libre', 'finished', 1, 2],
       ['revision', 'finished', 8, 8],
     ]);
-    // Révision du lendemain sur le thème fusionné : exactement les cartes dues + la nouvelle
-    const plan = planReview(cardsUnder(tax7, metas7, fractions), states7, addDays(D0, 1), 20);
-    expect([...plan.due].sort()).toEqual([ids0.F2, ids0.G4].sort());
+    // Révision du lendemain sur le thème fusionné : exactement les cartes dues, F1 à vérifier (lot B) + la nouvelle
+    const plan = planDay(cardsUnder(tax7, metas7, fractions), states7, addDays(D0, 1), { dailyMinutes: 60, remaining: 60, newToday: 0 });
+    expect([...plan.due].sort()).toEqual([ids0.F2, ids0.G4, ids0.F1].sort());
     expect(plan.fresh).toEqual([ids0.G1]);
     // Racine : un seul nœud racine, et les identifiants de départ n'ont jamais changé
     expect(tax7.root.id).toBe(ROOT_ID);

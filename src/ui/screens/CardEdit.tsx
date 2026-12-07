@@ -1,14 +1,15 @@
 // Lot 3B : ajout et modification manuelles d'une carte (formulaire adapté au téléphone).
-// Tous les champs pédagogiques, questions ouvertes et QCM ; à la modification de la question ou de la réponse,
-// choix explicite de conserver ou de réinitialiser l'état de mémorisation (comme lors d'une réimportation).
+// Tous les champs pédagogiques, questions ouvertes et QCM. v1.3 (lot B) : aucun choix de mémorisation ; l'effet d'une
+// modification est décidé par l'application (repo.updateCard, imports/changeKind.ts), comme lors d'une réimportation.
 import { useEffect, useMemo, useState } from 'react';
-import type { Card } from '../../domain/types';
+import type { Card, CardMeta } from '../../domain/types';
 import { contentChanged, contentFromForm, formFromCard, mcqAnswerText, OPTION_IDS, type CardForm, type FormField } from '../../library/cardForm';
-import { CardConflictError, createCard, getCard, getReviewState, MANUAL_COLLECTION_NAME, updateCard } from '../../storage/repo';
+import { CardConflictError, createCard, getCard, MANUAL_COLLECTION_NAME, updateCard } from '../../storage/repo';
 import { breadcrumb, ROOT_ID } from '../../taxonomy/tree';
 import { useApp } from '../AppContext';
-import { ConfirmDialog, ErrorNotice, SavedNotice, errorMessage, Segmented, TopBar } from '../components/common';
-import { clearNavigationGuard, goBackTo, href, libraryHref, resumeNavigation, setNavigationGuard, type BlockedNavigation } from '../router';
+import { CARD_SAVED_KEY } from './CardManager';
+import { ConfirmDialog, ErrorNotice, SavedNotice, errorMessage, Segmented, TopBar, originOf } from '../components/common';
+import { clearNavigationGuard, goBackTo, href, libraryHref, previousHash, resumeNavigation, setNavigationGuard, type BlockedNavigation } from '../router';
 
 const DIFFICULTIES = ['Facile', 'Moyen', 'Difficile'];
 
@@ -16,16 +17,28 @@ function unique(values: (string | undefined)[]): string[] {
   return [...new Set(values.filter((v): v is string => Boolean(v)))].sort((a, b) => a.localeCompare(b, 'fr'));
 }
 
+const NEW_LABEL = '\u0000nouveau';
+
+function labelLists(metas: readonly CardMeta[], matiere: string, theme: string) {
+  const inMat = metas.filter((m) => m.matiere === matiere);
+  const inTheme = inMat.filter((m) => (m.theme ?? '') === theme);
+  return {
+    matieres: unique(metas.map((m) => m.matiere)),
+    themes: unique(inMat.map((m) => m.theme)),
+    lecons: unique(inTheme.map((m) => m.lecon)),
+    notions: unique(inTheme.map((m) => m.notion)),
+    types: unique(metas.map((m) => m.typePedagogique)),
+  };
+}
+
 export function CardEdit({ cardId, nodeId }: { cardId?: string; nodeId?: string }) {
   const { db, metas, tax, collections, reload } = useApp();
   const editing = cardId !== undefined;
   const [card, setCard] = useState<Card | null | undefined>(editing ? undefined : null);
-  const [hasMemory, setHasMemory] = useState(false);
   const [form, setForm] = useState<CardForm | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
   const [target, setTarget] = useState<string>('manual');
-  const [memoryChoice, setMemoryChoice] = useState<'keep' | 'reset'>('keep');
   const [errors, setErrors] = useState<Partial<Record<FormField, string>>>({});
   const [busy, setBusy] = useState(false);
   const [saveError, setSaveError] = useState<{ message: string; conflict: boolean } | null>(null);
@@ -48,15 +61,13 @@ export function CardEdit({ cardId, nodeId }: { cardId?: string; nodeId?: string 
       setInitial(JSON.stringify(f));
       return;
     }
-    Promise.all([getCard(db, cardId), getReviewState(db, cardId)])
-      .then(([c, st]) => {
+    getCard(db, cardId)
+      .then((c) => {
         if (!alive) return;
         setCard(c ?? null);
-        setHasMemory(Boolean(st));
         const f = c ? formFromCard(c) : null;
         setForm(f);
         setInitial(f ? JSON.stringify(f) : null);
-        setMemoryChoice('keep');
       })
       .catch((e: unknown) => alive && setLoadError(errorMessage(e)));
     return () => {
@@ -65,25 +76,21 @@ export function CardEdit({ cardId, nodeId }: { cardId?: string; nodeId?: string 
     // tax : uniquement pour le préremplissage initial
   }, [db, cardId, editing, attempt]);
 
-  // Suggestions : libellés existants (saisie libre possible)
-  const suggestions = useMemo(() => {
-    const f = form;
-    const inMat = metas.filter((m) => m.matiere === f?.matiere);
-    const inTheme = inMat.filter((m) => (m.theme ?? '') === (f?.theme ?? ''));
-    return {
-      matieres: unique(metas.map((m) => m.matiere)),
-      themes: unique(inMat.map((m) => m.theme)),
-      lecons: unique(inTheme.map((m) => m.lecon)),
-      notions: unique(inTheme.map((m) => m.notion)),
-      types: unique(metas.map((m) => m.typePedagogique)),
-    };
-  }, [metas, form?.matiere, form?.theme]);
+  // Libellés existants de chaque niveau (un nouveau libellé reste possible)
+  const suggestions = useMemo(() => labelLists(metas, form?.matiere ?? '', form?.theme ?? ''), [metas, form?.matiere, form?.theme]);
+  const [newLabel, setNewLabel] = useState<Partial<Record<'matiere' | 'theme' | 'lecon' | 'notion', boolean>>>({});
 
   const back = editing ? href(`card/${encodeURIComponent(cardId)}`) : nodeId ? libraryHref(nodeId) : libraryHref(ROOT_ID);
   /** Quitte l'édition sans écrire : retour naturel à la fiche (ou à la bibliothèque) qui a ouvert le formulaire, sans boucle */
   const leave = (dest: string = back) => {
     clearNavigationGuard();
-    goBackTo(dest, (prev) => prev === dest || prev.split('?')[0] === dest.split('?')[0]);
+    // 1.3.0 : ouvert depuis « Créer ou modifier des cartes », le formulaire y revient (même niveau, même recherche)
+    if (previousHash()?.startsWith('#/cards')) {
+      window.history.back();
+      return;
+    }
+    // Retours du 7 décembre : une nouvelle carte ouverte depuis Plus (ou l'accueil) ramène à cet écran, pas à la bibliothèque
+    goBackTo(dest, (prev) => prev === dest || prev.split('?')[0] === dest.split('?')[0] || (!editing && dest === back && originOf(prev) !== null && !prev.startsWith('#/card/')));
   };
   const dirty = form !== null && initial !== null && savedId === null && JSON.stringify(form) !== initial;
   const cancel = () => (dirty ? setAskLeave('cancel') : leave());
@@ -128,9 +135,30 @@ export function CardEdit({ cardId, nodeId }: { cardId?: string; nodeId?: string 
     clearError('options');
   };
 
+  /** Choix d'un libellé : un niveau supérieur modifié retire les niveaux inférieurs qui n'existent pas sous lui */
+  const chooseLabel = (k: 'matiere' | 'theme' | 'lecon' | 'notion', v: string) => {
+    if (v === NEW_LABEL) {
+      setNewLabel((n) => ({ ...n, [k]: true }));
+      set(k, '');
+      return;
+    }
+    setNewLabel((n) => ({ ...n, [k]: false }));
+    setForm((f) => {
+      if (!f) return f;
+      const next = { ...f, [k]: v };
+      if (k === 'matiere' || k === 'theme') {
+        const lists = labelLists(metas, next.matiere, next.theme);
+        if (k === 'matiere' && !lists.themes.includes(next.theme)) next.theme = '';
+        if (!lists.lecons.includes(next.lecon)) next.lecon = '';
+        if (!lists.notions.includes(next.notion)) next.notion = '';
+      }
+      return next;
+    });
+    clearError(k);
+  };
+
   const existing = card ?? undefined;
   const check = contentFromForm(form, existing);
-  const majorChange = check.ok && check.majorChange;
   const unchanged = existing && check.ok && !contentChanged(existing, check.content);
   const manualCollection = collections.find((c) => c.manual);
 
@@ -150,7 +178,6 @@ export function CardEdit({ cardId, nodeId }: { cardId?: string; nodeId?: string 
             cardId: existing.cardId,
             expectedUpdatedAt: existing.updatedAt,
             content: res.content,
-            resetReview: res.majorChange && hasMemory && memoryChoice === 'reset',
           })
         : await createCard(db, {
             content: res.content,
@@ -169,6 +196,14 @@ export function CardEdit({ cardId, nodeId }: { cardId?: string; nodeId?: string 
     }
     setSavedId(saved.cardId); // enregistré : le formulaire n'est plus considéré comme modifié
     clearNavigationGuard();
+    // 1.3.0 : confirmation affichée au retour sur « Créer ou modifier des cartes »
+    if (previousHash()?.startsWith('#/cards')) {
+      try {
+        sessionStorage.setItem(CARD_SAVED_KEY, existing ? 'updated' : 'added');
+      } catch {
+        // stockage de l'onglet indisponible : retour sans confirmation
+      }
+    }
     try {
       await reload();
       leave(href(`card/${encodeURIComponent(saved.cardId)}`));
@@ -221,6 +256,49 @@ export function CardEdit({ cardId, nodeId }: { cardId?: string; nodeId?: string 
     </div>
   );
 
+  /** 1.3.0 : libellé existant (liste du niveau) ou nouveau libellé saisi */
+  const labelField = (k: 'matiere' | 'theme' | 'lecon' | 'notion', label: string, empty: string, list: string[], required = false) => {
+    const value = form[k];
+    const typing = newLabel[k] || (value !== '' && !list.includes(value)) || (required && list.length === 0);
+    return (
+      <div className="form-row">
+        <label htmlFor={`f-${k}`}>
+          {label}
+          {required ? ' *' : ''}
+        </label>
+        <select
+          id={`f-${k}`}
+          className="input"
+          value={typing ? NEW_LABEL : value}
+          aria-invalid={Boolean(errors[k])}
+          onChange={(e) => chooseLabel(k, e.target.value)}
+        >
+          <option value="" disabled={required}>
+            {empty}
+          </option>
+          {list.map((v) => (
+            <option key={v} value={v}>
+              {v}
+            </option>
+          ))}
+          <option value={NEW_LABEL}>Nouveau libellé…</option>
+        </select>
+        {typing && (
+          <input
+            id={`f-${k}-new`}
+            className="input label-new"
+            value={value}
+            placeholder={`Nom ${k === 'theme' ? 'du nouveau thème' : `de la nouvelle ${label.toLowerCase()}`}`}
+            aria-label={`Nouveau libellé : ${label}`}
+            autoComplete="off"
+            onChange={(e) => set(k, e.target.value)}
+          />
+        )}
+        {err(k)}
+      </div>
+    );
+  };
+
   const area = (k: 'question' | 'reponse' | 'explication' | 'astucePiege', label: string, rows: number, required = false) => (
     <div className="form-row">
       <label htmlFor={`f-${k}`}>
@@ -257,11 +335,10 @@ export function CardEdit({ cardId, nodeId }: { cardId?: string; nodeId?: string 
 
       <section className="card-block">
         <h3 className="label">Classement</h3>
-        {textField('matiere', 'Matière', suggestions.matieres, true)}
-        {textField('theme', 'Thème', suggestions.themes)}
-        {textField('lecon', 'Leçon', suggestions.lecons)}
-        {textField('notion', 'Notion', suggestions.notions)}
-        <p className="muted small">Les niveaux vides sont simplement omis. Choisissez un libellé proposé pour rejoindre un niveau existant.</p>
+        {labelField('matiere', 'Matière', 'Choisir une matière', suggestions.matieres, true)}
+        {labelField('theme', 'Thème', 'Aucun thème', suggestions.themes)}
+        {labelField('lecon', 'Leçon', 'Aucune leçon', suggestions.lecons)}
+        {labelField('notion', 'Notion', 'Aucune notion', suggestions.notions)}
       </section>
 
       <section className="card-block">
@@ -342,28 +419,6 @@ export function CardEdit({ cardId, nodeId }: { cardId?: string; nodeId?: string 
         {area('explication', 'Explication', 3)}
         {area('astucePiege', 'Astuce / Piège', 2)}
       </section>
-
-      {editing && majorChange && (
-        <section className="card-block">
-          <h3 className="label">Mémorisation de cette carte</h3>
-          {hasMemory ? (
-            <>
-              <p className="small">La question ou la réponse a changé. Que faire de l'état de mémorisation de cette carte ?</p>
-              <label className="radio-row">
-                <input type="radio" name="memory" checked={memoryChoice === 'keep'} onChange={() => setMemoryChoice('keep')} />
-                <span>Conserver (échéances inchangées)</span>
-              </label>
-              <label className="radio-row">
-                <input type="radio" name="memory" checked={memoryChoice === 'reset'} onChange={() => setMemoryChoice('reset')} />
-                <span>Réinitialiser (la carte redevient nouvelle)</span>
-              </label>
-              <p className="muted small">Dans les deux cas, l'identifiant de la carte et l'historique de ses révisions sont conservés.</p>
-            </>
-          ) : (
-            <p className="small">La question ou la réponse a changé. Cette carte n'a pas encore d'état de mémorisation.</p>
-          )}
-        </section>
-      )}
 
       {saveError && (
         <ErrorNotice

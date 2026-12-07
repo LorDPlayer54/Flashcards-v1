@@ -20,7 +20,8 @@ export class SessionController {
 
   constructor(
     initial: TestSession,
-    private readonly save: (s: TestSession) => Promise<void>,
+    /** v1.3 : peut renvoyer la séance telle qu'enregistrée (révision ajustée au temps du jour) */
+    private readonly save: (s: TestSession) => Promise<TestSession | void>,
   ) {
     this.confirmed = initial;
   }
@@ -55,10 +56,10 @@ export class SessionController {
     // v1.1.1 : chaque enregistrement porte la révision suivant l'état confirmé (contrôle de version en base)
     const stamped: TestSession = { ...next, revision: (this.confirmed.revision ?? 0) + 1 };
     try {
-      await this.save(stamped);
-      this.confirmed = stamped;
+      const saved = (await this.save(stamped)) ?? stamped;
+      this.confirmed = saved;
       this.pendingNext = null;
-      return { status: 'saved', session: stamped };
+      return { status: 'saved', session: saved };
     } catch (e) {
       return {
         status: 'failed',

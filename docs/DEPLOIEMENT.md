@@ -1,4 +1,4 @@
-# Déploiement (version 1.1.0)
+# Déploiement (version 1.3.0)
 
 L'application est un site statique : un dossier `dist/` (HTML, JavaScript, CSS, icônes, manifeste, service worker) sans serveur applicatif ni base de données distante. Toutes les données restent dans le navigateur de l'utilisatrice.
 
@@ -13,7 +13,8 @@ L'application est un site statique : un dossier `dist/` (HTML, JavaScript, CSS, 
 ```
 npm run check:private   # aucun CSV réel ni sauvegarde personnelle dans le projet
 npm run typecheck       # 0 erreur
-npm test                # tous les tests passent (1 ignoré sans vrai CSV)
+npm run fixtures        # régénère les CSV fictifs volumineux utilisés par les tests
+npm test                # tous les tests passent (quelques-uns ignorés sans fichiers réels)
 npm run build           # construit dist/
 ```
 
@@ -50,7 +51,7 @@ Le nom du cache hors connexion dépend de la version et du contenu exact des fic
 
 ## 6. Évolution du format des données (pour les versions futures)
 
-- Base IndexedDB `flashcards-ena`, schéma version 3, inchangé depuis le lot 2. Un changement de schéma doit passer par une migration dans `src/storage/db.ts`, testée sur une base réelle des versions précédentes.
+- Base IndexedDB `flashcards-ena`, schéma version 5 depuis la 1.3.0 (version 3 jusqu'à la 1.2.0 ; versions 4 et 5 ajoutées sans rien retirer). Un changement de schéma doit passer par une migration dans `src/storage/db.ts`, testée sur une base réelle des versions précédentes.
 - Sauvegardes : format 3 (lot 4). L'application lit les formats 1, 2 et 3 et refuse un format plus récent qu'elle ne connaît pas, sans rien modifier. Toute évolution du format doit garder la lecture des anciens formats (`src/backup/archive.ts`) et ses tests (`src/backup/backup.test.ts`).
 
 ## 7. Icônes

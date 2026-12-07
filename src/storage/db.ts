@@ -5,9 +5,16 @@
 //                 le conservent dans `duplicateExternalId` (rien n'est supprimé, aucun cardId ne change).
 // v3 (lot 2)  : ajout des magasins « reviewStates » (état de mémorisation par carte) et « reviewLog » (historique).
 //                 Migration purement additive : aucune donnée existante n'est lue, modifiée ou supprimée.
+// v4 (v1.3, lot A) : historique par notion. Index « byUnit » (notion de la carte, champ `unit`) et « byMode » (seules
+//                 les lignes de test libre portent `mode`, l'index ne contient donc qu'elles). Les lignes existantes
+//                 reçoivent la notion actuelle de leur carte (rattachement) ; celles des cartes supprimées restent
+//                 sans notion. Migration additive : un champ ajouté, rien n'est supprimé ni modifié d'autre.
+// v5 (v1.3, lot C) : magasin « device » : informations propres à cet appareil, jamais sauvegardées ni restaurées
+//                 (emplacement du fichier de sauvegarde choisi dans Chrome). Migration additive : un magasin vide.
 import { openDB, type DBSchema, type IDBPDatabase, type IDBPTransaction, type StoreNames } from 'idb';
 import type { Card, Collection, TestSession } from '../domain/types';
 import type { ReviewLogEntry, ReviewState } from '../review/schedule';
+import { legacyResets } from '../review/acceleration';
 
 export interface SettingRecord {
   key: string;
@@ -29,11 +36,13 @@ export interface FlashcardsDB extends DBSchema {
   sessions: { key: string; value: TestSession; indexes: { byStatus: string } };
   settings: { key: string; value: SettingRecord };
   reviewStates: { key: string; value: ReviewState; indexes: { byDue: string } };
-  reviewLog: { key: string; value: ReviewLogEntry; indexes: { byCard: string; bySession: string; byDay: string } };
+  reviewLog: { key: string; value: ReviewLogEntry; indexes: { byCard: string; bySession: string; byDay: string; byUnit: string; byMode: string } };
+  /** v5 : propre à l'appareil (clés hors ligne), hors sauvegarde */
+  device: { key: string; value: unknown };
 }
 
 export const DB_NAME = 'flashcards-ena';
-export const DB_VERSION = 3;
+export const DB_VERSION = 5;
 export const MIGRATION_NOTE_KEY = 'migrationNotes';
 
 export type DB = IDBPDatabase<FlashcardsDB>;
@@ -78,6 +87,25 @@ async function migrateToV2(tx: UpgradeTx): Promise<void> {
   }
 }
 
+/**
+ * Migration v3 → v4 : index de l'historique par notion (`byUnit`) et par mode (`byMode`). L'historique existant n'est
+ * pas réécrit (quelques secondes pour 20 000 évaluations) : ses lignes reçoivent leur notion quand leur carte quitte
+ * sa notion (repo.settleUnits) ; d'ici là, elles comptent par l'historique de leur carte. Seules les cartes
+ * réinitialisées avant la v1.3 sont marquées (voir legacyResets).
+ */
+async function migrateToV4(tx: UpgradeTx): Promise<void> {
+  const log = tx.objectStore('reviewLog');
+  log.createIndex('byUnit', 'unit');
+  log.createIndex('byMode', 'mode');
+  const cardStore = tx.objectStore('cards');
+  const [cards, stateKeys] = await Promise.all([cardStore.getAll(), tx.objectStore('reviewStates').getAllKeys()]);
+  const withState = new Set(stateKeys);
+  const stateless = cards.filter((c) => !withState.has(c.cardId));
+  const entries = (await Promise.all(stateless.map((c) => log.index('byCard').getAll(c.cardId)))).flat();
+  const reset = legacyResets(stateless, () => false, entries, new Date().toISOString());
+  await Promise.all(stateless.filter((c) => reset.has(c.cardId)).map((c) => cardStore.put({ ...c, historyFrom: reset.get(c.cardId)! })));
+}
+
 export function openFlashcardsDb(name: string = DB_NAME): Promise<DB> {
   return openDB<FlashcardsDB>(name, DB_VERSION, {
     async upgrade(db, oldVersion, _newVersion, tx) {
@@ -104,10 +132,25 @@ export function openFlashcardsDb(name: string = DB_NAME): Promise<DB> {
         log.createIndex('bySession', 'sessionId');
         log.createIndex('byDay', 'day');
       }
+      if (oldVersion < 4) await migrateToV4(tx);
+      if (oldVersion < 5) db.createObjectStore('device');
     },
     // Si un autre onglet ouvre une version plus récente, on libère la base pour ne pas bloquer la mise à jour.
     blocking(_currentVersion, _blockedVersion, event) {
       (event.target as IDBDatabase).close();
     },
   });
+}
+
+/** v5 : valeur propre à cet appareil (jamais incluse dans une sauvegarde) */
+export async function getDeviceValue<T>(db: DB, key: string): Promise<T | undefined> {
+  return (await db.get('device', key)) as T | undefined;
+}
+
+export async function setDeviceValue(db: DB, key: string, value: unknown): Promise<void> {
+  await db.put('device', value, key);
+}
+
+export async function deleteDeviceValue(db: DB, key: string): Promise<void> {
+  await db.delete('device', key);
 }

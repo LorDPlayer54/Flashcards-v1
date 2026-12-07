@@ -1,4 +1,12 @@
-// Algorithme de répétition espacée V1 (lot 2). Fonctions pures, testées.
+// Algorithme de répétition espacée (lot 2, révisé en v1.3, lot A de décembre 2026). Fonctions pures, testées.
+//
+// v1.3 (décisions d'Al du 7 décembre 2026, voir DECISIONS_2026-12.md) :
+//  - échelles prolongées (P2) : « Correct » 3, 7, 14, 30, 60, 120, 180 jours ; « Facile » 7, 14, 30, 60, 120, 180, 240 ;
+//  - réussite tardive valorisée (P4) : une réussite après l'échéance prend au moins le palier correspondant au temps
+//    réellement tenu depuis la révision précédente (sans dépasser l'échelle) ;
+//  - révision anticipée hors fenêtre d'échéance (bibliothèque épuisée) : une réussite ne change pas le calendrier ;
+//  - test libre sur une carte jamais révisée : aucun état de mémorisation (la réponse est seulement historisée) ;
+//  - accélération selon la maîtrise de la notion : voir acceleration.ts (appliquée par le stockage).
 //
 // Règles (cahier des charges §5.2), précisées ici :
 //  - Échéances au JOUR près, en date locale (« AAAA-MM-JJ »). Une carte est due si son échéance ≤ aujourd'hui.
@@ -7,8 +15,8 @@
 //                     cette reprise est historisée mais ne modifie pas l'échéance (J+1 reste acquis).
 //  - « Difficile »  : statut « learning », échéance J+1, la série redescend d'un cran (minimum 0) :
 //                     la prochaine réussite reprend l'échelle un palier plus bas.
-//  - « Correct »    : série + 1, intervalle = palier de la série sur l'échelle 3, 7, 14, 30, 60 jours (puis 60).
-//  - « Facile »     : série + 1, intervalle = palier de la série sur l'échelle 7, 14, 30, 60, 120 jours (puis 120).
+//  - « Correct »    : série + 1, intervalle = palier de la série sur l'échelle GOOD_LADDER (dernier palier ensuite).
+//  - « Facile »     : série + 1, intervalle = palier de la série sur l'échelle EASY_LADDER (dernier palier ensuite).
 //    L'intervalle dépend donc de l'historique individuel de la carte (sa série de réussites).
 //  - Carte « maîtrisée » : dernière note Correct/Facile ET intervalle ≥ 14 jours.
 import type { SelfEval } from '../domain/types';
@@ -16,10 +24,18 @@ import type { SelfEval } from '../domain/types';
 export type Rating = SelfEval; // 'again' | 'hard' | 'good' | 'easy'
 export type ReviewStatus = 'new' | 'learning' | 'review';
 
-export const GOOD_LADDER = [3, 7, 14, 30, 60] as const;
-export const EASY_LADDER = [7, 14, 30, 60, 120] as const;
+/** v1.3 (P2) : échelles prolongées. Un état antérieur garde son échéance ; la règle s'applique à sa prochaine réussite. */
+export const GOOD_LADDER = [3, 7, 14, 30, 60, 120, 180] as const;
+export const EASY_LADDER = [7, 14, 30, 60, 120, 180, 240] as const;
 export const MASTERED_MIN_INTERVAL = 14;
-export const DEFAULT_NEW_PER_DAY = 20;
+
+/**
+ * v1.3 : marque du contrôle automatique de l'accélération (voir acceleration.ts). Posée quand une carte passe le point
+ * de décision (première série de deux bonnes réponses, une seule fois par carte) : 14 ou 30 = saut appliqué,
+ * 0 = rythme normal. Effacée à l'évaluation suivante (sauf révision anticipée réussie), dont le résultat alimente
+ * l'échantillon du rythme correspondant.
+ */
+export type AccelMark = 0 | 14 | 30;
 
 export interface ReviewState {
   cardId: string;
@@ -48,6 +64,14 @@ export interface ReviewState {
    * libre) ou plus défavorable, sans cumuler deux progressions. Absent pour les états antérieurs.
    */
   dayBase?: DayBase | null;
+  /** v1.3 : voir AccelMark. Absent hors point de décision et pour les états antérieurs. */
+  accel?: AccelMark;
+  /**
+   * v1.3 (lot B) : vérification après une reformulation de la carte. La carte est proposée en révision à partir de cette
+   * date, sans que son échéance change : réussie, elle garde son calendrier (révision anticipée) ; ratée, elle repart
+   * normalement. Effacée par toute évaluation effective.
+   */
+  checkDay?: string;
 }
 
 /** Copie d'un état de mémorisation, sans identifiant ni base du jour */
@@ -107,17 +131,29 @@ export function applyRating(prev: ReviewState | undefined, cardId: string, ratin
       return { ...base, status: 'learning', lapses: base.lapses + 1, successStreak: 0, intervalDays: 1, dueDay: addDays(today, 1) };
     case 'hard':
       return { ...base, status: 'learning', successStreak: Math.max(0, streak - 1), intervalDays: 1, dueDay: addDays(today, 1) };
-    case 'good': {
-      const s = streak + 1;
-      const interval = ladderValue(GOOD_LADDER, s);
-      return { ...base, status: 'review', successStreak: s, intervalDays: interval, dueDay: addDays(today, interval) };
-    }
+    case 'good':
     case 'easy': {
-      const s = streak + 1;
-      const interval = ladderValue(EASY_LADDER, s);
+      const ladder: readonly number[] = rating === 'good' ? GOOD_LADDER : EASY_LADDER;
+      let s = streak + 1;
+      let interval = ladderValue(ladder, s);
+      // v1.3 (P4) : réussite tardive, palier du temps réellement tenu s'il est supérieur
+      if (prev && prev.status === 'review' && today > prev.dueDay) {
+        const held = daysBetween(prev.lastReviewedDay, today);
+        let idx = -1;
+        for (let i = 0; i < ladder.length; i++) if (ladder[i]! <= held) idx = i;
+        if (idx >= 0 && ladder[idx]! > interval) {
+          interval = ladder[idx]!;
+          s = idx + 1;
+        }
+      }
       return { ...base, status: 'review', successStreak: s, intervalDays: interval, dueDay: addDays(today, interval) };
     }
   }
+}
+
+/** Palier d'une échelle pour une série donnée (exporté pour l'accélération). */
+export function ladderFor(rating: 'good' | 'easy'): readonly number[] {
+  return rating === 'good' ? GOOD_LADDER : EASY_LADDER;
 }
 
 // ---------- Tests libres et évaluations du même jour (v1.2) ----------
@@ -132,12 +168,16 @@ export function applyRating(prev: ReviewState | undefined, cardId: string, ratin
 //  - question ouverte « Correct » ou « Facile » : règle de révision correspondante si la carte est dans sa
 //    fenêtre d'échéance (voir inDueWindow), sinon sans effet ;
 //  - QCM juste : règle « Correct » si la carte est due (échéance atteinte ou dépassée), sinon sans effet ;
-//  - carte nouvelle : un échec la fait entrer en apprentissage (J+1) ; une première réussite (QCM juste, « Correct »
-//    ou « Facile ») donne J+3 et compte comme première réussite de la série : chaque réussite suivante, faite au bon
-//    moment, monte d'un palier (QCM juste : 3 → 7 → 14 → 30 → 60 jours, comme « Correct ») ;
+//  - carte jamais révisée (v1.3) : aucun état n'est créé, la carte reste parmi les nouvelles cartes et entre en
+//    révision à son tour, dans le temps du jour. La réponse est historisée (stockage) : ratée, la carte passe en tête
+//    des nouvelles cartes ; réussie, elle compte comme sa première bonne réponse (voir acceleration.ts) ;
 //  - une seule évaluation effective par carte et par jour : une nouvelle évaluation du même jour n'est prise en
 //    compte que si elle est plus défavorable, et elle remplace alors la précédente.
-// Une évaluation « sans effet » ne modifie rien (ni état, ni historique).
+// Une évaluation « sans effet » ne modifie pas l'état ; depuis la v1.3 elle est historisée (maîtrise des notions).
+//
+// Révision anticipée (v1.3) : une carte revue en révision avant sa fenêtre d'échéance (cas d'une bibliothèque dont
+// toutes les cartes sont déjà en cours d'apprentissage) garde son calendrier en cas de réussite ; un échec suit la
+// règle normale.
 
 const RANK: Record<Rating, number> = { again: 0, hard: 1, good: 2, easy: 2 };
 
@@ -179,7 +219,18 @@ export function applyRevision(prev: ReviewState | undefined, cardId: string, rat
   const base = baseFor(prev, today);
   const replacesFree = prev !== undefined && prev.lastReviewedDay === today && prev.lastSource === 'libre' && prev.dayBase !== undefined;
   const from = replacesFree ? fromBase(base, cardId) : prev;
+  if (from && isEarlyReview(from, today) && (rating === 'good' || rating === 'easy')) {
+    // v1.3 : révision anticipée réussie, calendrier inchangé (pas de montée de palier prématurée) ; lot B : une
+    // vérification après reformulation réussie remet ainsi la carte à sa place
+    const { checkDay: _check, ...kept } = from;
+    return finish({ ...kept, cardId, reviewCount: from.reviewCount + 1, lastReviewedAt: nowIso, lastReviewedDay: today, lastRating: rating }, base, 'revision');
+  }
   return finish(applyRating(from, cardId, rating, today, nowIso), base, 'revision');
+}
+
+/** v1.3 : révision avant la fenêtre d'échéance (anticipée). */
+export function isEarlyReview(state: Pick<ReviewState, 'dueDay' | 'intervalDays'>, today: string): boolean {
+  return !inDueWindow(state, today);
 }
 
 /** Évaluation de test libre ; undefined = sans effet sur la mémorisation. */
@@ -193,9 +244,11 @@ export function applyFreeTest(prev: ReviewState | undefined, cardId: string, sig
     if (RANK[rating] >= RANK[prev.lastRating]) return undefined;
     from = prev.dayBase !== undefined ? fromBase(prev.dayBase, cardId) : prev;
   }
+  // v1.3 : carte jamais révisée, aucun état (la réponse est seulement historisée par le stockage)
+  if (!prev) return undefined;
   if (!success) return finish(applyRating(from, cardId, rating, today, nowIso), base, 'libre');
   if (!from) {
-    // Carte nouvelle : première réussite prudente (J+3)
+    // Carte dont l'état date d'aujourd'hui (base nulle) : première réussite prudente (J+3), règle de la 1.2
     const first = applyRating(undefined, cardId, 'good', today, nowIso);
     return finish({ ...first, lastRating: rating }, base, 'libre');
   }
@@ -203,8 +256,13 @@ export function applyFreeTest(prev: ReviewState | undefined, cardId: string, sig
   return counts ? finish(applyRating(from, cardId, rating, today, nowIso), base, 'libre') : undefined;
 }
 
+/** Date à partir de laquelle la carte est proposée : échéance, ou vérification après reformulation si plus proche. */
+export function dueOrderDay(state: Pick<ReviewState, 'dueDay' | 'checkDay'>): string {
+  return state.checkDay !== undefined && state.checkDay < state.dueDay ? state.checkDay : state.dueDay;
+}
+
 export function isDue(state: ReviewState | undefined, today: string): boolean {
-  return state !== undefined && state.dueDay <= today;
+  return state !== undefined && dueOrderDay(state) <= today;
 }
 
 export function isMastered(state: ReviewState | undefined): boolean {
@@ -221,7 +279,10 @@ export const STATUS_LABELS: Record<ReviewStatus, string> = {
   review: 'En révision',
 };
 
-/** Historique : une ligne par évaluation enregistrée (jamais modifiée ni supprimée, même si la carte l'est). */
+/**
+ * Historique : une ligne par évaluation enregistrée, jamais supprimée (même si la carte l'est) ni modifiée, sauf sa
+ * notion (`unit`, v1.3, voir ce champ).
+ */
 export interface ReviewLogEntry {
   logId: string;
   cardId: string;
@@ -240,4 +301,21 @@ export interface ReviewLogEntry {
   previousDueDay?: string;
   intervalDays: number;
   dueDay: string;
+  /**
+   * v1.3 : notion de la carte (chemin de classement `pathKey`) au moment de l'évaluation ; quand la carte est
+   * supprimée ou sa progression réinitialisée, notion où elle était classée en dernier ; suit une fusion de libellés.
+   * Lignes antérieures à la v1.3 : rattachées au même moment, ou à la restauration d'une ancienne sauvegarde (sauf
+   * cartes déjà supprimées ou réinitialisées avant la v1.3, dont la notion est inconnue). Sert à la maîtrise des
+   * notions, qui survit ainsi au remplacement ou à la suppression des cartes.
+   */
+  unit?: string;
+  /** v1.3 : réponse de test libre sans effet sur l'état de mémorisation (carte jamais révisée, ou hors fenêtre) */
+  noEffect?: true;
+  /** v1.3 : décision d'accélération prise à cette évaluation (voir AccelMark) */
+  accel?: AccelMark;
+  /**
+   * v1.3 (lot B) : question évaluée, quand la carte a été remplacée au moins une fois : valeur de Card.historyFrom au
+   * moment de l'évaluation. Absent : question d'origine. Chaque question remplacée garde ainsi ses propres preuves.
+   */
+  questionFrom?: string;
 }

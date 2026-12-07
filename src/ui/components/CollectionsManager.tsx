@@ -6,7 +6,7 @@ import type { CardMeta, Collection } from '../../domain/types';
 import { deleteSelection, type DeletionTarget } from '../../storage/repo';
 import { pathKeyOf } from '../../taxonomy/tree';
 import { useApp } from '../AppContext';
-import { errorMessage, Icon, num, plural, SavedNotice } from './common';
+import { errorMessage, num, plural, SavedNotice, Disclosure } from './common';
 
 interface TreeNode {
   key: string;
@@ -98,6 +98,13 @@ export function CollectionsManager({ collections, onSelecting }: { collections: 
     }
     setSelection(next, nextWhole);
   };
+  /** Lot D (Collections V2) : « Supprimer » sur une collection la sélectionne entière et ouvre la confirmation */
+  const deleteOne = (collectionId: string) => {
+    const ids = (byCollection.get(collectionId) ?? []).map((m) => m.cardId);
+    setSelecting(true);
+    setSelection(new Set(ids), new Set([collectionId]));
+    setConfirming(true);
+  };
   const selectAll = () => setSelection(new Set(metas.filter((m) => byCollection.has(m.collectionId)).map((m) => m.cardId)), new Set(collections.map((c) => c.collectionId)));
   const clear = () => setSelection(new Set(), new Set());
   const stop = () => {
@@ -172,7 +179,7 @@ export function CollectionsManager({ collections, onSelecting }: { collections: 
           {selecting && <TriCheck state={state} label={`${n.label} : ${plural(n.cardIds.length, 'carte', 'cartes')}`} onChange={() => toggleCards(collectionId, n.cardIds)} disabled={busy} />}
           {n.children.length > 0 ? (
             <button type="button" className="del-toggle" aria-expanded={isOpen} onClick={() => setOpen((o) => toggleKey(o, `${collectionId}${n.key}`))}>
-              <Icon name="chevron" />
+              <Disclosure open={isOpen} />
               <span>{n.label}</span>
             </button>
           ) : (
@@ -191,15 +198,16 @@ export function CollectionsManager({ collections, onSelecting }: { collections: 
         <h2>Collections</h2>
         {collections.length > 0 &&
           (selecting ? (
-            <button type="button" className="text-button" onClick={stop} disabled={busy}>
+            <button type="button" className="btn secondary small" onClick={stop} disabled={busy}>
               Terminer
             </button>
           ) : (
-            <button type="button" className="text-button" onClick={() => setSelecting(true)}>
+            <button type="button" className="btn secondary small" onClick={() => setSelecting(true)}>
               Sélectionner
             </button>
           ))}
       </div>
+      {!selecting && collections.length > 0 && <p className="help">Vous pouvez supprimer une collection ou sélectionner plusieurs lots et leurs sous-parties.</p>}
       {notice?.kind === 'ok' && (
         <p className="notice" role="status">
           {notice.text}
@@ -239,13 +247,20 @@ export function CollectionsManager({ collections, onSelecting }: { collections: 
                 <div className="del-row">
                   {selecting && <TriCheck state={state} label={`Collection ${c.name} : ${plural(ids.length, 'carte', 'cartes')}`} onChange={() => toggleWhole(c.collectionId)} disabled={busy} />}
                   <button type="button" className="del-toggle strong" aria-expanded={isOpen} onClick={() => setOpen((o) => toggleKey(o, c.collectionId))} disabled={ids.length === 0}>
-                    <Icon name="chevron" />
+                    <Disclosure open={isOpen} />
                     <span>
                       {c.name}
-                      <small>{plural(c.sourceFiles.length, 'fichier importé', 'fichiers importés')}</small>
+                      <small>
+                        {plural(ids.length, 'carte', 'cartes')} · {plural(c.sourceFiles.length, 'fichier', 'fichiers')}
+                      </small>
                     </span>
                   </button>
-                  <span className="del-count">{num(ids.length)}</span>
+                  {/* Lot D (Collections V2) : suppression d'une collection entière, avec la même confirmation */}
+                  {!selecting && (
+                    <button type="button" className="btn danger-soft small" onClick={() => deleteOne(c.collectionId)} aria-label={`Supprimer la collection ${c.name}`}>
+                      Supprimer
+                    </button>
+                  )}
                 </div>
                 {isOpen && <ul className="del-tree">{treeOf(c.collectionId).map((n) => renderNode(c.collectionId, n, 0))}</ul>}
               </li>

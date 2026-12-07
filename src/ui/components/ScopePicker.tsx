@@ -2,6 +2,7 @@
 // Liste arborescente dépliable, cases à cocher larges ; cocher un niveau inclut tous ses sous-niveaux.
 import { useMemo, useState } from 'react';
 import { LEVEL_LABELS, ROOT_ID, type TaxNode, type Taxonomy } from '../../taxonomy/tree';
+import { Disclosure } from './common';
 
 export function ScopePicker({
   tax,
@@ -79,7 +80,7 @@ export function ScopePicker({
           {n.children.length > 0 && (
             <button
               type="button"
-              className="icon-btn"
+              className="icon-btn tree-disclosure"
               aria-expanded={open}
               aria-label={open ? `Replier ${n.label}` : `Déplier ${n.label}`}
               onClick={() =>
@@ -91,7 +92,7 @@ export function ScopePicker({
                 })
               }
             >
-              {open ? '˄' : '˅'}
+              <Disclosure open={open} />
             </button>
           )}
         </div>

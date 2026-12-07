@@ -84,10 +84,11 @@ export const GUIDE: GuideArticle[] = [
     intro: 'Les cartes à revoir au bon moment.',
     icon: 'review',
     blocks: [
-      section('Révision du jour', p("Elle rassemble les cartes de votre programme étudié dont l'échéance est arrivée, celles qui sont en retard et les nouvelles cartes autorisées par votre quota quotidien.")),
-      section('Révision personnalisée', p("Vous choisissez les matières, thèmes ou notions sur lesquels vous concentrer. Les mêmes échéances et le même quota s'appliquent : ce parcours ne fait pas passer une carte avant sa date.")),
+      section('Révision du jour', p("Elle remplit le temps de révision que vous avez choisi (réglable dans Plus), à raison d'une minute par carte : d'abord les cartes de votre programme étudié qu'il est temps de revoir, puis de nouvelles cartes. Vous pouvez faire ce temps en plusieurs séances.")),
+      section('Révision personnalisée', p("Vous choisissez les matières, thèmes ou notions sur lesquels vous concentrer. Elle partage le temps du jour avec la révision du jour et suit les mêmes échéances.")),
+      section('Quand le temps du jour est fait', p("L'application l'indique et vous retrouvez vos révisions le lendemain. Le test libre reste disponible pour vous entraîner davantage.")),
       section('Après une réponse', p("Votre évaluation détermine la prochaine révision de la carte. Une carte déjà travaillée n'est plus considérée comme nouvelle, quel que soit le parcours ou le test qui l'a évaluée.")),
-      section('Temps de la séance', p("Un chronomètre démarre avec la séance, à raison d'une minute par carte prévue. Il est indicatif : vous pouvez le mettre en pause, et la séance continue normalement si le temps est dépassé.")),
+      section('Temps de la séance', p("Un chronomètre démarre avec la séance, à raison d'une minute par carte prévue. Il est indicatif : vous pouvez le mettre en pause, et la séance continue normalement si le temps est dépassé. Une carte revue en fin de séance compte aussi pour une minute.")),
       note('La révision du jour et la révision personnalisée partagent une seule progression.'),
     ],
     related: ['algorithm', 'test'],
@@ -112,7 +113,8 @@ export const GUIDE: GuideArticle[] = [
           items: [
             'un échec rapproche la carte, même si son échéance est lointaine ;',
             'une réussite ne fait progresser la carte que si elle est proche de son échéance ;',
-            "une carte ne compte qu'une fois par jour, et un test libre n'ajoute pas de notion au programme étudié.",
+            "une carte que vous n'avez jamais révisée n'entre pas tout de suite dans vos révisions : ratée, elle arrive dès votre prochaine révision ; réussie, elle compte comme une première bonne réponse ;",
+            "une carte ne compte qu'une fois par jour, et un test libre n'ajoute pas de notion au programme étudié ; le temps passé en test libre ne compte pas dans votre temps de révision.",
           ],
         },
       ),
@@ -124,14 +126,14 @@ export const GUIDE: GuideArticle[] = [
     id: 'algorithm',
     group: 'Séances et apprentissage',
     title: "Comment fonctionne l'algorithme ?",
-    desc: 'Échéances, évaluations et quota',
+    desc: 'Échéances, évaluations et temps de révision',
     intro: 'La répétition espacée, expliquée simplement.',
     icon: 'edit',
     blocks: [
       {
         t: 'steps',
         items: [
-          { title: 'Une carte devient éligible', text: "Elle appartient à une notion étudiée et sa date de révision est arrivée, ou c'est une nouvelle carte autorisée par le quota." },
+          { title: 'Une carte devient éligible', text: "Elle appartient à une notion étudiée et sa date de révision est arrivée, ou c'est une nouvelle carte à découvrir dans votre temps du jour." },
           { title: 'Vous répondez et vous évaluez', text: 'Sur une question ouverte, quatre évaluations traduisent votre ressenti. Un QCM est corrigé automatiquement.' },
           { title: 'La prochaine échéance est calculée', text: "L'intervalle s'allonge à chaque réussite successive et se raccourcit après une difficulté ou un échec." },
         ],
@@ -146,7 +148,8 @@ export const GUIDE: GuideArticle[] = [
         ],
       }),
       section('Et les QCM ?', p("Une mauvaise réponse équivaut à « À revoir ». Après une bonne réponse en révision, vous indiquez si elle était Difficile, Correct ou Facile. En test libre, une bonne réponse ne fait progresser la carte que lorsque son échéance est atteinte.")),
-      section('Le quota', p("Le nombre de nouvelles cartes proposées par jour est limité (réglable dans Plus). Les cartes déjà évaluées, y compris en test libre, ne comptent pas dans ce quota.")),
+      section('Votre temps de révision', p("Chaque jour, l'application remplit le temps que vous avez choisi : les cartes à revoir passent en premier, les nouvelles cartes complètent. Quelques nouvelles cartes sont proposées chaque jour, en commençant par les notions que vous n'avez pas encore abordées. Si le temps ne suffit pas, les cartes restantes passent au lendemain. Une séance en cours s'ajuste au temps qui reste, y compris si vous le modifiez.")),
+      section('Ce que vous savez déjà', p("Quand vous avez déjà retrouvé plusieurs cartes d'une notion après deux semaines ou plus, ses nouvelles cartes peuvent revenir moins souvent après deux bonnes réponses de suite. L'application vérifie d'elle-même que ces cartes restent bien retenues.")),
     ],
     related: ['review', 'answers'],
   },
@@ -192,13 +195,23 @@ export const GUIDE: GuideArticle[] = [
       section('Étapes', {
         t: 'steps',
         items: [
-          { title: 'Choisir un ou plusieurs fichiers', text: "Les fichiers sont traités l'un après l'autre." },
+          {
+            title: 'Choisir un ou plusieurs fichiers',
+            text: "Avec plusieurs fichiers, l'application les analyse tous et propose de les importer en une fois. Un fichier déjà importé met à jour sa collection ; les autres créent chacun la leur. Un fichier qui demande un choix (colonnes non reconnues, cartes modifiées dans l'application, doublons possibles) reste à vérifier un par un.",
+          },
           { title: 'Vérifier les colonnes', text: "La « Correspondance des colonnes » est repliée par défaut. Dépliez-la pour corriger l'association des champs." },
           { title: "Lire l'analyse puis confirmer", text: "L'analyse indique les cartes valides, mises à jour ou exclues. Rien n'est ajouté avant votre confirmation." },
         ],
       }),
       section('Les erreurs', p("Les lignes problématiques restent visibles avec un accès direct aux colonnes concernées. Une carte exclue peut être corrigée dans le fichier puis réimportée.")),
-      note('Réimporter un fichier met à jour les cartes existantes sans effacer leur historique.'),
+      section(
+        'Créer ou modifier une carte',
+        p("Plus › Créer ou modifier des cartes : créez une carte, ou retrouvez-en une par mot-clé ou par matière, thème, leçon et notion, puis touchez-la pour la modifier. Le classement se choisit parmi les libellés existants, ou avec « Nouveau libellé… ». Une carte se modifie aussi depuis sa fiche dans la bibliothèque."),
+      ),
+      section(
+        'Cartes modifiées',
+        p("Réimporter un fichier met à jour les cartes existantes sans effacer leur historique. L'application décide seule de la suite, comme lorsque vous modifiez une carte : une correction légère ne change rien à la progression, une question reformulée revient le lendemain pour vérification, une question entièrement différente repart comme nouvelle. Ce que vous saviez de la notion reste compté."),
+      ),
     ],
     related: ['program', 'backup'],
   },
@@ -210,8 +223,11 @@ export const GUIDE: GuideArticle[] = [
     intro: 'Vos données sont sur cet appareil : gardez-en une copie.',
     icon: 'protect',
     blocks: [
-      section('Sauvegarder', p("Plus › Télécharger une sauvegarde crée un fichier JSON : bibliothèque, programme, séances, mémorisation, historique et réglages. Vous pouvez en choisir le nom. Conservez-le hors du téléphone.")),
-      section('Restaurer', p("La restauration remplace les données de l'appareil par celles du fichier, après vérification de celui-ci et confirmation de votre part. Vous pouvez enregistrer vos données actuelles avant de confirmer.")),
+      section(
+        'Sauvegarder',
+        p("Plus › Sauvegarder mes données enregistre un seul fichier, remplacé à chaque sauvegarde : bibliothèque, progression, historique, programme, séances et réglages. Sur Chrome, l'emplacement est choisi une fois (« Changer l'emplacement » pour en choisir un autre) ; sur iPhone, choisissez « Enregistrer dans Fichiers », puis le dossier, et remplacez l'ancienne sauvegarde. Ailleurs, le fichier est téléchargé. Conservez-le hors du téléphone si possible."),
+      ),
+      section('Restaurer', p("La restauration remplace les données de l'appareil par celles du fichier, après vérification de celui-ci et confirmation de votre part. Vous pouvez copier vos données actuelles dans un fichier distinct avant de confirmer.")),
       note("Il n'y a aucune synchronisation automatique : travailler sur deux appareils en parallèle crée deux historiques distincts."),
     ],
     related: ['offline', 'import'],

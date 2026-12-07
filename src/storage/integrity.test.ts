@@ -106,8 +106,8 @@ describe('migration IndexedDB v1 → v3', () => {
     const name = `migr-${++n}`;
     await createV1(name, [card('c1', 'X1', '2026-01-01'), card('c2', 'X1', '2026-01-02'), card('c3', 'X2', '2026-01-01'), card('c4', undefined, '2026-01-01')]);
     const migrated = await openFlashcardsDb(name);
-    expect(migrated.version).toBe(3); // v1 → v2 (index unique) → v3 (magasins de révision)
-    expect([...migrated.objectStoreNames].sort()).toEqual(['cards', 'collections', 'reviewLog', 'reviewStates', 'sessions', 'settings']);
+    expect(migrated.version).toBe(5); // v1 → v2 (index unique) → v3 (magasins de révision) → v4 (historique par notion) → v5 (appareil)
+    expect([...migrated.objectStoreNames].sort()).toEqual(['cards', 'collections', 'device', 'reviewLog', 'reviewStates', 'sessions', 'settings']);
     const all = await migrated.getAll('cards');
     expect(all.map((c) => c.cardId).sort()).toEqual(['c1', 'c2', 'c3', 'c4']); // rien de supprimé
     const byId = Object.fromEntries(all.map((c) => [c.cardId, c]));

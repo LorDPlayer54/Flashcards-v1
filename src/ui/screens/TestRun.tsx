@@ -3,7 +3,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { SELF_EVAL_LABELS, type Card, type SelfEval, type TestSession } from '../../domain/types';
 import { localDay } from '../../review/schedule';
-import { getCard, getReviewState, getSession, saveEvaluatedTransition } from '../../storage/repo';
+import { getCard, getReviewState, refitRevisionSession, saveEvaluatedTransition } from '../../storage/repo';
 import { SessionController, type ApplyOutcome } from '../../tests/sessionController';
 import {
   applyUserTransition,
@@ -42,6 +42,7 @@ import { ErrorNotice, errorMessage, formatClock } from '../components/common';
 import { RichText } from '../components/RichText';
 import { navigate } from '../router';
 import { useActiveClock } from '../useActiveClock';
+import { CardDecor, Mark, PauseArt, subjectMarkOf } from '../../theme/SeasonArt';
 
 const EVALS: SelfEval[] = ['again', 'hard', 'good', 'easy'];
 const MCQ_RATINGS: Exclude<SelfEval, 'again'>[] = ['hard', 'good', 'easy'];
@@ -56,7 +57,7 @@ function saverFor(db: Parameters<typeof saveEvaluatedTransition>[0], _s: TestSes
 }
 
 export function TestRun({ sessionId }: { sessionId: string }) {
-  const { db } = useApp();
+  const { db, tax } = useApp();
   const ctlRef = useRef<SessionController | null>(null);
   const [session, setSession] = useState<TestSession | null | undefined>(undefined);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -82,9 +83,14 @@ export function TestRun({ sessionId }: { sessionId: string }) {
   useEffect(() => {
     let alive = true;
     setLoadError(null);
-    getSession(db, sessionId)
+    // v1.3 (B1) : une révision reprise est d'abord ajustée au temps encore disponible aujourd'hui
+    refitRevisionSession(db, sessionId, localDay())
       .then((s) => {
         if (!alive) return;
+        if (s && s.status === 'abandoned' && s.mode === 'revision') {
+          navigate('review', undefined, true);
+          return;
+        }
         if (s && s.status === 'finished') {
           navigate(`test/summary/${s.sessionId}`, undefined, true);
           return;
@@ -518,6 +524,7 @@ export function TestRun({ sessionId }: { sessionId: string }) {
         {progress}
         {saveBanner}
         <section className="card-block pause-panel" aria-live="polite">
+          <PauseArt />
           <h2>Test en pause</h2>
           <p>
             {limitLeft !== null
@@ -598,8 +605,10 @@ export function TestRun({ sessionId }: { sessionId: string }) {
           <span className="origin-subject">{card.matiere}</span>
           <span className="crumbs small">{[card.theme, card.lecon, card.notion].filter(Boolean).join(' › ') || path}</span>
         </span>
+        <Mark name={subjectMarkOf(tax.root.children, card.matiere)} className="origin-mark" />
       </div>
-      <article className={`question-card cat-${visual.surface}`}>
+      <article className={`question-card cat-${visual.surface}`} data-format={isMcq ? 'mcq' : 'open'}>
+        <CardDecor mcq={Boolean(isMcq)} />
         <div className="card-badges">
           <span className="cat-badge">
             <span className="cat-dot" aria-hidden="true" />
@@ -640,10 +649,16 @@ export function TestRun({ sessionId }: { sessionId: string }) {
         <section ref={correctionRef} className="card-block correction" aria-live="polite">
           {answer?.kind === 'mcq' && (
             <p className={answer.correct ? 'verdict ok' : 'verdict ko'}>
+              <Mark name="macaron" className="tiny-mark" />
               {answer.correct ? 'Bonne réponse' : `Réponse incorrecte — la bonne réponse est ${card.correctOptionId})`}
             </p>
           )}
-          {!isMcq && <h3 className="label">Réponse</h3>}
+          {!isMcq && (
+            <h3 className="label">
+              <Mark name="macaron" className="tiny-mark" />
+              Réponse
+            </h3>
+          )}
           {!isMcq && <RichText text={card.reponse} className="answer" />}
           {card.explication && (
             <>

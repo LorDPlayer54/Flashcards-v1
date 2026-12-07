@@ -1,17 +1,21 @@
 // Lot 4 : restauration d'une sauvegarde.
 // 1. choix du fichier ; 2. lecture et validation complètes (aucune écriture) ; 3. aperçu : contenu de la sauvegarde
 // comparé aux données actuelles, corrections et éléments écartés annoncés ; 4. sauvegarde préalable des données
-// actuelles proposée, avec attestation par l'utilisatrice que le fichier est bien conservé (v0.4.1) ; 5. confirmation explicite
-// du remplacement ; 6. remplacement atomique, puis rechargement de l'application et blocage des autres onglets.
+// actuelles proposée, avec attestation par l'utilisatrice que le fichier est bien conservé lorsque le navigateur ne
+// confirme pas l'enregistrement (v0.4.1) ; 5. confirmation explicite du remplacement ; 6. remplacement atomique, puis
+// rechargement de l'application et blocage des autres onglets.
+// v1.3 (lot C) : la copie préalable est un fichier distinct (« flashcards-avant-restauration.json ») qui n'écrase jamais
+// la sauvegarde habituelle, peut-être celle que l'on restaure ; elle utilise les mêmes moyens d'enregistrement.
 // Une sauvegarde invalide ou une restauration interrompue ne modifie jamais les données existantes.
 import { useEffect, useRef, useState } from 'react';
 import { countsOf, parseBackup, withBackupMark, type BackupCounts, type ParseResult } from '../../backup/archive';
-import { backupFileName, buildBackup, downloadJson, readAllData } from '../../backup/export';
+import { readAllData } from '../../backup/export';
+import { browserSaveEnv, finishSave, isVerifiedWrite, SAFETY_FILE_NAME, startSave, withRestoredBackupInfo, type Prepared, type SaveOutcome } from '../../backup/saveBackup';
 import { restoreBackup } from '../../backup/restore';
 import { announceRestore, BLOCK_GRACE_MS } from '../../backup/channel';
-import { LAST_BACKUP_KEY, setSetting } from '../../storage/repo';
+import { LAST_BACKUP_KEY } from '../../storage/repo';
 import { useApp } from '../AppContext';
-import { ErrorNotice, errorMessage, plural, TopBar } from '../components/common';
+import { ErrorNotice, errorMessage, plural, TopBar, useBackTo } from '../components/common';
 import { href } from '../router';
 
 const LABELS: Record<keyof BackupCounts, string> = {
@@ -26,6 +30,7 @@ const ORDER: (keyof BackupCounts)[] = ['cards', 'collections', 'sessions', 'revi
 export const RESTORED_FLAG = 'flashcards-ena:restored';
 
 export function Restore() {
+  const nav = useBackTo(href('more'), 'Plus');
   const { db } = useApp();
   const [fileName, setFileName] = useState<string | null>(null);
   const [reading, setReading] = useState(false);
@@ -33,6 +38,10 @@ export function Restore() {
   const [current, setCurrent] = useState<{ counts: BackupCounts; running: number } | null>(null);
   const [currentError, setCurrentError] = useState<string | null>(null);
   const [savedCurrent, setSavedCurrent] = useState(false);
+  // v1.3 (lot D) : seule une écriture directe vérifiée (Chrome) dispense de l'attestation ; partage et téléchargement la gardent
+  const [savedConfirmed, setSavedConfirmed] = useState(false);
+  const [copyStatus, setCopyStatus] = useState<string | null>(null);
+  const [copyTap, setCopyTap] = useState<Prepared | null>(null);
   // v0.4.1 : le téléchargement ne prouve pas que le fichier a été enregistré ; l'utilisatrice l'atteste elle-même.
   const [keptConfirmed, setKeptConfirmed] = useState(false);
   const [noNeed, setNoNeed] = useState(false);
@@ -69,19 +78,32 @@ export function Restore() {
   };
 
   const exportCurrent = async () => {
+    setBusy(true);
+    setError(null);
+    let r: SaveOutcome;
     try {
-      const backup = await buildBackup(db);
-      downloadJson(backup, backupFileName());
-      await setSetting(db, LAST_BACKUP_KEY, backup.exportedAt).catch(() => undefined);
-      setSavedCurrent(true);
-      setKeptConfirmed(false);
-    } catch (e) {
-      setError(`Export des données actuelles impossible : ${errorMessage(e)}. Aucune donnée n'a été modifiée.`);
+      r = copyTap ? await finishSave(db, browserSaveEnv(), copyTap) : await startSave(db, browserSaveEnv(), 'copy');
+    } finally {
+      setBusy(false);
     }
+    setCopyTap(r.status === 'tap' ? r.prepared : null);
+    // Version 1.3.0 : un résultat en une ligne, sans explication technique ; la case ci-dessous reste demandée si besoin
+    if (isVerifiedWrite(r) && r.status === 'saved') {
+      setSavedCurrent(true);
+      setSavedConfirmed(true);
+      setCopyStatus('Copie enregistrée.');
+    } else if (r.status === 'saved' || r.status === 'downloaded' || r.status === 'unconfirmed') {
+      setSavedCurrent(true);
+      setSavedConfirmed(false);
+      setKeptConfirmed(false);
+      setCopyStatus(r.status === 'downloaded' ? 'Copie téléchargée.' : 'Copie transmise.');
+    } else if (r.status === 'tap') setCopyStatus('Touchez « Enregistrer la copie » pour choisir son emplacement.');
+    else if (r.status === 'cancelled') setCopyStatus('Copie annulée.');
+    else if (r.status === 'failed') setError("Copie des données actuelles impossible. Aucune donnée n'a été modifiée ; réessayez.");
   };
 
   const currentEmpty = current !== null && current.counts.cards === 0 && current.counts.sessions === 0 && current.counts.reviewLog === 0;
-  const safetyOk = (savedCurrent && keptConfirmed) || noNeed || currentEmpty;
+  const safetyOk = (savedCurrent && (savedConfirmed || keptConfirmed)) || noNeed || currentEmpty;
 
   const restore = async () => {
     if (!result?.ok || !safetyOk || reading) return;
@@ -98,7 +120,7 @@ export function Restore() {
     announceRestore('restore-started');
     await new Promise((r) => setTimeout(r, BLOCK_GRACE_MS));
     try {
-      await restoreBackup(db, withBackupMark(result.data, result.summary.exportedAt, LAST_BACKUP_KEY));
+      await restoreBackup(db, withRestoredBackupInfo(withBackupMark(result.data, result.summary.exportedAt, LAST_BACKUP_KEY), result.summary.exportedAt));
     } catch (e) {
       announceRestore('restore-aborted');
       setBusy(false);
@@ -119,7 +141,7 @@ export function Restore() {
 
   return (
     <div className="page with-action-bar">
-      <TopBar title="Restauration" back={href('more')} />
+      <TopBar title="Restauration" back={nav.back} backLabel={nav.backLabel} art={['biscuit']} />
       <p className="small">
         La restauration <strong>remplace toutes les données de cet appareil</strong> (cartes, collections, tests, progression de révision et réglages)
         par celles de la sauvegarde. Le fichier est entièrement vérifié avant toute modification ; en cas de problème, rien n'est changé.
@@ -201,16 +223,20 @@ export function Restore() {
           {!currentEmpty && (
             <section className="card-block">
               <h3 className="label">3. Données actuelles</h3>
-              <p className="small">Avant de les remplacer, vous pouvez les enregistrer dans un fichier.</p>
+              <p className="small">
+                Avant de les remplacer, vous pouvez les enregistrer dans un fichier distinct, « {SAFETY_FILE_NAME} », qui ne remplace pas votre
+                sauvegarde habituelle.
+              </p>
               <button type="button" className="btn secondary block" onClick={() => void exportCurrent()} disabled={busy}>
-                {savedCurrent ? 'Télécharger à nouveau la sauvegarde' : 'Sauvegarder mes données actuelles'}
+                {copyTap ? 'Enregistrer la copie' : savedCurrent ? 'Enregistrer à nouveau la copie' : 'Copier mes données actuelles'}
               </button>
-              {savedCurrent && (
+              {copyStatus && (
+                <p className="small" role="status">
+                  {copyStatus}
+                </p>
+              )}
+              {savedCurrent && !savedConfirmed && (
                 <>
-                  <p className="small">
-                    Le téléchargement de la sauvegarde a été lancé. L'application ne peut pas vérifier que le fichier a bien été enregistré
-                    sur votre appareil : contrôlez-le (dossier Téléchargements, Fichiers ou Drive) avant de continuer.
-                  </p>
                   <label className="radio-row">
                     <input type="checkbox" checked={keptConfirmed} onChange={(e) => setKeptConfirmed(e.target.checked)} />
                     <span className="small">J'ai vérifié que le fichier de sauvegarde de mes données actuelles est bien enregistré et que je sais où le retrouver.</span>

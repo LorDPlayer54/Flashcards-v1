@@ -9,10 +9,11 @@ import { listAllSessions } from '../../storage/repo';
 import { currentScopeLabel } from '../../taxonomy/labelMerge';
 import { cardsUnder, LEVEL_LABELS, nearestExistingNode, nodePathLabel, ROOT_ID, type TaxNode } from '../../taxonomy/tree';
 import { useApp } from '../AppContext';
-import { ErrorNotice, errorMessage, Icon, Monogram, plural, Ring, TopBar } from '../components/common';
+import { ErrorNotice, errorMessage, Icon, Monogram, plural, Ring, TopBar, Disclosure } from '../components/common';
 import { monogramsFor } from '../monogram';
 import { href, libraryHref, navigate, type Route } from '../router';
 import { useReviewData } from '../useReview';
+import { Mark } from '../../theme/SeasonArt';
 
 const EVALS: SelfEval[] = ['again', 'hard', 'good', 'easy'];
 const pctOf = (n: number, d: number) => (d > 0 ? Math.round((n / d) * 100) : 0);
@@ -33,7 +34,7 @@ function Toggle({ open, onClick, controls, children }: { open: boolean; onClick:
   return (
     <button type="button" className="section-toggle" aria-expanded={open} aria-controls={controls} onClick={onClick}>
       <span>{children}</span>
-      <Icon name="chevron" />
+      <Disclosure open={open} />
     </button>
   );
 }
@@ -82,7 +83,10 @@ function PerformanceSection({ rows, monos, compare }: { rows: SubjectPerformance
   const spot = hl && card ? (card === 'strong' ? hl.strong : hl.weak) : null;
   return (
     <section className="stats-section">
-      <h2 className="section-diamond">Performance par matière</h2>
+      <h2 className="section-diamond">
+        Performance par matière
+        <Mark name="choc" className="title-mark" />
+      </h2>
       <p className="section-sub">Indicateur de performance aux exercices : résultats des QCM et autoévaluations des questions ouvertes. Ce n'est pas une mesure de mémorisation.</p>
       {compare &&
         (hl ? (
@@ -167,7 +171,10 @@ function ActivitySection({ facts, today }: { facts: ReturnType<typeof collectAns
   return (
     <section className="stats-section">
       <div className="activity-top">
-        <h2 className="section-diamond">Activité</h2>
+        <h2 className="section-diamond">
+        Activité
+        <Mark name="cookie" className="title-mark" />
+      </h2>
         <div className="pills" role="group" aria-label="Période">
           {([7, 30] as const).map((p) => (
             <button key={p} type="button" aria-pressed={period === p} onClick={() => (setPeriod(p), setSelected(null))}>
@@ -328,6 +335,7 @@ export function Stats({ route }: { route: Route }) {
       back={isRoot ? undefined : libraryHref(node.id)}
       backLabel="Bibliothèque"
       lead="Suivez votre progression au fil des révisions."
+      art={['donut']}
     />
   );
 
@@ -361,7 +369,10 @@ export function Stats({ route }: { route: Route }) {
 
   const coverage = (
     <section className="stats-section">
-      <h2 className="section-diamond">Programme étudié</h2>
+      <h2 className="section-diamond">
+        Programme étudié
+        <Mark name="biscuit" className="title-mark" />
+      </h2>
       <div className="coverage">
         <div>
           <p className="coverage-label">Notions étudiées en cours</p>

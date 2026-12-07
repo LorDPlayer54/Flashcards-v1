@@ -7,7 +7,8 @@ import { buildCards } from '../imports/buildCards';
 import { buildBackup } from '../backup/export';
 import { parseBackup } from '../backup/archive';
 import { restoreBackup } from '../backup/restore';
-import { newRemainingToday, planReview, splitDue } from '../review/queue';
+import { planDay, splitDue } from '../review/queue';
+import { previewPlan } from '../tests/dayPlan';
 import { openFlashcardsDb, type DB } from '../storage/db';
 import * as repo from '../storage/repo';
 import { mapNodeId } from '../taxonomy/labelMerge';
@@ -64,10 +65,9 @@ async function view(db: DB) {
 /** Aperçu tel que l'écran « Réviser » le calcule (révision du jour, ou personnalisée sur `nodeIds`) */
 async function preview(db: DB, nodeIds?: string[], today = D) {
   const v = await view(db);
-  const states = await repo.loadReviewStates(db);
-  const remaining = newRemainingToday(await repo.countIntroducedOn(db, today), await repo.getNewPerDay(db));
   const scoped = nodeIds ? resolveScope({ kind: 'multi', nodeIds }, buildTaxonomy(v.studied), v.studied) : v.studied;
-  return { plan: planReview(scoped, states, today, remaining), states, ...v };
+  const plan = await previewPlan(db, scoped, today);
+  return { plan, states: await repo.loadReviewStates(db), ...v };
 }
 
 const scopeOf = (nodeIds?: string[]): Extract<ScopeSpec, { kind: 'node' | 'multi' }> =>
@@ -151,23 +151,23 @@ describe('critères d’acceptation (base réelle)', () => {
     expect((await launch(db, [])).status).toBe('empty');
     // Une file calculée sur toute la bibliothèque (sans le programme) est refusée : rien n'est écrit
     const metas = await repo.loadAllMeta(db);
-    const bypass = planReview(metas, new Map(), D, 20);
+    const bypass = planDay(metas, new Map(), D, { dailyMinutes: 60, remaining: 60, newToday: 0 });
     const res = await launch(db, bypass.queue);
     expect(res.status).toBe('changed');
     expect(await db.count('sessions')).toBe(0);
   });
 
-  it('30 % des notions activées : la révision du jour ne porte que sur elles, quota respecté', async () => {
+  it('30 % des notions activées : la révision du jour ne porte que sur elles, temps du jour respecté', async () => {
     const { db } = await library(bigRows());
     const { tax } = await view(db);
     const units = unitsUnder(tax, ROOT_ID);
     expect(units).toHaveLength(40);
     const chosen = units.slice(0, 12); // 30 %
     await repo.saveStudiedProgram(db, new Set(chosen), NOW);
-    await repo.setNewPerDay(db, 500);
+    await repo.setDailyMinutes(db, 240);
     const { plan, metas } = await preview(db);
     const unitOfId = new Map(metas.map((m) => [m.cardId, unitOf(m)]));
-    expect(plan.queue).toHaveLength(300);
+    expect(plan.queue).toHaveLength(240); // 300 cartes éligibles, 240 minutes
     expect(plan.queue.every((id) => chosen.includes(unitOfId.get(id)!))).toBe(true);
     const res = await launch(db, plan.queue);
     expect(res.status).toBe('started');
@@ -199,7 +199,7 @@ describe('critères d’acceptation (base réelle)', () => {
     await play(db, r.session);
     const statesBefore = await db.getAll('reviewStates');
     const logBefore = await db.getAll('reviewLog');
-    expect(statesBefore).toHaveLength(20);
+    expect(statesBefore).toHaveLength(25); // v1.3 : toute la notion tient dans le temps du jour (60 minutes)
     // Désactivation de N1
     const { units } = await view(db);
     await repo.saveStudiedProgram(db, setUnits(units, [no('Calcul', 'T1', 'N1')], false), NOW);
@@ -212,14 +212,14 @@ describe('critères d’acceptation (base réelle)', () => {
     expect((await preview(db, undefined, later)).plan.due).toEqual([]);
     await repo.saveStudiedProgram(db, setUnits(v.units, [no('Calcul', 'T1', 'N1')], true), NOW);
     const back = await preview(db, undefined, later);
-    expect(back.plan.due).toHaveLength(20);
-    expect(splitDue(back.plan.due, back.states, later).overdue).toBe(20); // échéance d'origine conservée, aucune pénalité ajoutée
+    expect(back.plan.due).toHaveLength(25);
+    expect(splitDue(back.plan.due, back.states, later).overdue).toBe(25); // échéance d'origine conservée, aucune pénalité ajoutée
   });
 
   it('révision personnalisée sur plusieurs matières : limitée aux notions étudiées et aux cartes éligibles', async () => {
     const { db } = await library(bigRows());
     await repo.saveStudiedProgram(db, new Set([no('Calcul', 'T1', 'N1'), no('Droit', 'T2', 'N3')]), NOW);
-    await repo.setNewPerDay(db, 100);
+    await repo.setDailyMinutes(db, 60);
     // Choix : Calcul (entier) + Droit › T2 ; seule une notion étudiée de chaque côté
     const sel = [mat('Calcul'), th('Droit', 'T2')];
     const { plan, metas } = await preview(db, sel);
@@ -234,11 +234,11 @@ describe('critères d’acceptation (base réelle)', () => {
     if (res.status === 'started') expect(res.session.scope).toEqual({ kind: 'multi', nodeIds: sel });
   });
 
-  it('progression commune : une carte révisée en personnalisé est à jour en révision du jour, quota partagé, aucune reproposition', async () => {
+  it('progression commune : une carte révisée en personnalisé est à jour en révision du jour, temps du jour partagé, aucune reproposition', async () => {
     const { db } = await library(bigRows().filter((r) => r[2] === 'T1'));
     const { tax } = await view(db);
     await repo.saveStudiedProgram(db, new Set(unitsUnder(tax, ROOT_ID)), NOW);
-    await repo.setNewPerDay(db, 10);
+    await repo.setDailyMinutes(db, 10);
     const custom = await preview(db, [no('Droit', 'T1', 'N2')]);
     expect(custom.plan.queue).toHaveLength(10);
     const r = await launch(db, custom.plan.queue, [no('Droit', 'T1', 'N2')]);
@@ -246,17 +246,17 @@ describe('critères d’acceptation (base réelle)', () => {
     await play(db, r.session);
     const states = await repo.loadReviewStates(db);
     for (const id of custom.plan.queue) expect(states.get(id)!.dueDay > D).toBe(true);
-    // Révision du jour, même jour : quota épuisé par la séance personnalisée, rien de révisé n'est reproposé
+    // Révision du jour, même jour : temps du jour fait par la séance personnalisée, rien de révisé n'est reproposé
     const daily = await preview(db);
     expect(daily.plan.queue).toEqual([]);
     expect(daily.plan.freshAvailable).toBeGreaterThan(0);
-    // Le lendemain : quota disponible, cartes révisées non dues (intervalle > 1 jour) donc absentes
+    // Quelques jours plus tard : temps disponible, cartes révisées non dues (intervalle > 1 jour) donc absentes
     const next = await preview(db, undefined, '2026-11-03');
     expect(next.plan.fresh).toHaveLength(10);
     expect(next.plan.queue.some((id) => custom.plan.queue.includes(id))).toBe(false);
   });
 
-  it('test libre sur une notion non étudiée (v1.2) : état de mémorisation créé, programme inchangé, réutilisé une fois la notion cochée', async () => {
+  it('v1.3 : test libre sur une notion non étudiée : aucun état créé, réponse historisée, programme inchangé ; la carte ratée passe en tête une fois la notion cochée', async () => {
     const { db } = await library(bigRows().filter((r) => r[2] === 'T1'));
     expect((await view(db)).studied).toEqual([]);
     const metas = await repo.loadAllMeta(db);
@@ -268,14 +268,15 @@ describe('critères d’acceptation (base réelle)', () => {
     const first = s.cardIds[0]!;
     const answered = { ...recordAnswer(s, first, selfEvaluate('again', NOW)), revision: (s.revision ?? 0) + 1 };
     await repo.saveEvaluatedTransition(db, answered, D, NOW);
-    expect(await repo.getReviewState(db, first)).toMatchObject({ status: 'learning', lastSource: 'libre' });
+    expect(await repo.getReviewState(db, first)).toBeUndefined();
+    expect(await repo.getReviewLogForCard(db, first)).toMatchObject([{ mode: 'libre', rating: 'again', noEffect: true, unit: no('Calcul', 'T1', 'N1') }]);
     expect((await view(db)).studied).toEqual([]);
     expect((await repo.getStudiedProgram(db))?.units ?? []).toEqual([]);
-    // Notion cochée : la carte reprend son état (due le lendemain), elle n'est plus « nouvelle »
+    // Notion cochée : la carte, toujours nouvelle, passe en tête des nouvelles cartes
     await repo.saveStudiedProgram(db, new Set([no('Calcul', 'T1', 'N1')]), NOW);
     const next = await preview(db, undefined, '2026-11-03');
-    expect(next.plan.due).toEqual([first]);
-    expect(next.plan.fresh).not.toContain(first);
+    expect(next.plan.due).toEqual([]);
+    expect(next.plan.fresh[0]).toBe(first);
   });
 
   it('fermeture et réouverture : le programme est conservé', async () => {
@@ -451,9 +452,13 @@ describe('v1.1.0 (contre-revue) : désactivation manuelle après renommage ou fu
     v = await reloadApp(db);
     expect(notionCards(v.studied, 'Somme')).toBe(2);
     expect((await preview(db, undefined, later)).plan.due).toHaveLength(2);
-    // États de mémorisation et historique inchangés de bout en bout
+    // États de mémorisation et historique inchangés de bout en bout (v1.3 : la notion des lignes suit le renommage)
     expect(await db.getAll('reviewStates')).toEqual(states);
-    expect(await db.getAll('reviewLog')).toEqual(log);
+    const withoutUnit = (l: typeof log) => l.map(({ unit: _u, ...rest }) => rest);
+    const after = await db.getAll('reviewLog');
+    expect(withoutUnit(after)).toEqual(withoutUnit(log));
+    const pathOf = new Map((await db.getAll('cards')).map((c) => [c.cardId, c.pathKey]));
+    expect(after.every((l) => l.unit === pathOf.get(l.cardId))).toBe(true);
   });
 
   it('fusion de deux notions de statuts différents : étudiée, puis décochée durablement, puis recochée', async () => {

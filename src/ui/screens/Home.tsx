@@ -4,9 +4,12 @@
 // étudié. Régularité : semaine en cours et série, d'après l'historique des révisions (aucune donnée nouvelle).
 // Conservés de la v1.1.0 : reprise d'une séance en cours (prioritaire), rappel de sauvegarde, message de restauration.
 import { useEffect, useMemo, useState } from 'react';
-import { planReview, splitDue } from '../../review/queue';
+import { formatMinutes } from '../../review/dailyTime';
+import { planDay, splitDue } from '../../review/queue';
 import type { TestSession } from '../../domain/types';
-import { getInProgressSessions, getSetting, LAST_BACKUP_KEY, listReviewDays } from '../../storage/repo';
+import { getInProgressSessions, listReviewDays } from '../../storage/repo';
+import { backupReminder, lastBackupOf } from '../../backup/saveBackup';
+import { DayDone } from '../components/DayDone';
 import { RESTORED_FLAG } from './Restore';
 import { progressOf } from '../../tests/session';
 import { currentScopeLabel } from '../../taxonomy/labelMerge';
@@ -17,6 +20,8 @@ import { href } from '../router';
 import { dayLabel, streakOf, weekOf } from '../regularity';
 import { greeting, timeOfDay, type TimeOfDay } from '../timeOfDay';
 import { formatDay, useReviewData } from '../useReview';
+import { SeasonPiece, useSeason } from '../../theme/SeasonArt';
+import { capYear, seasonNow } from '../../theme/season';
 
 export interface LastScope {
   nodeId: string;
@@ -69,7 +74,7 @@ export function Home() {
   const [reviewDays, setReviewDays] = useState<Set<string> | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   /** Lot 4 : rappel de sauvegarde (aucune, ou plus de 7 jours) et confirmation après une restauration */
-  const [lastBackupAt, setLastBackupAt] = useState<string | null | undefined>(undefined);
+  const [lastBackup, setLastBackup] = useState<{ at: string; confirmed: boolean } | null | undefined>(undefined);
   const [restored, setRestored] = useState<{ cards: number; sessions: number } | null>(() => {
     try {
       const v = sessionStorage.getItem(RESTORED_FLAG);
@@ -85,7 +90,7 @@ export function Home() {
     const d = review.data;
     if (!d) return null;
     // v1.1.0 : révision du jour = programme étudié uniquement
-    return planReview(studied, d.states, d.today, d.newRemaining);
+    return planDay(studied, d.states, d.today, d.ctx);
   }, [review.data, studied]);
   const split = plan && review.data ? splitDue(plan.due, review.data.states, review.data.today) : null;
 
@@ -95,11 +100,11 @@ export function Home() {
       try {
         const [ip, backupAt, days] = await Promise.all([
           getInProgressSessions(db),
-          getSetting<string | null>(db, LAST_BACKUP_KEY, null).catch(() => null),
+          lastBackupOf(db).catch(() => null),
           listReviewDays(db),
         ]);
         if (!alive) return;
-        setLastBackupAt(backupAt);
+        setLastBackup(backupAt);
         setInProgress(ip[0] ?? null);
         setReviewDays(days);
         setLoadError(null);
@@ -112,15 +117,23 @@ export function Home() {
     };
   }, [db, tax, attempt]);
 
+  // Lot E : bandeau des habillages saisonniers (même bloc, mêmes données ; seuls le décor et la phrase changent)
+  const season = useSeason();
   const hero = (
-    <header className={`home-hero ${time}`}>
-      <HeroDecor time={time} />
+    <header className={`home-hero ${time}${season ? ' seasonal' : ''}`}>
+      {season ? <SeasonPiece piece="hero" className="hero-art" /> : <HeroDecor time={time} />}
       <p className="pretitle">
         <span className="brand-mark" aria-hidden="true" />
         Flashcard
       </p>
-      <h1 className="hero-title">{greeting(time)}</h1>
-      <p className="lead">Chaque révision vous rapproche de votre objectif.</p>
+      <h1 className="hero-title">{season === 'reveillon' ? `Cap sur ${capYear(seasonNow())}.` : greeting(time)}</h1>
+      <p className="lead">
+        {season === 'noel'
+          ? 'Une touche de douceur à chaque révision.'
+          : season === 'reveillon'
+            ? "Une belle fin d'année se prépare, une révision à la fois."
+            : 'Chaque révision vous rapproche de votre objectif.'}
+      </p>
     </header>
   );
 
@@ -147,7 +160,8 @@ export function Home() {
   const today = review.data?.today;
   const week = today && reviewDays ? weekOf(today, reviewDays) : null;
   const streak = today && reviewDays ? streakOf(today, reviewDays) : 0;
-  const backupDays = lastBackupAt ? Math.floor((Date.now() - Date.parse(lastBackupAt)) / 86_400_000) : null;
+  // v1.3 (lot D) : un seul rappel ; il distingue une sauvegarde confirmée d'une tentative non confirmée
+  const reminder = lastBackup === undefined ? null : backupReminder(lastBackup);
 
   return (
     <div className="page home">
@@ -161,10 +175,10 @@ export function Home() {
           </button>
         </p>
       )}
-      {lastBackupAt !== undefined && (lastBackupAt === null || backupDays! > 7) && (
+      {reminder && (
         <p className="notice slim">
-          {lastBackupAt === null ? 'Aucune sauvegarde de vos données sur cet appareil.' : `Dernière sauvegarde il y a ${backupDays} jours.`}
-          <a className="notice-link" href={href('more')}>
+          {reminder}
+          <a className="notice-link" href={href('more', { p: 'backup' })}>
             Sauvegarder
           </a>
         </p>
@@ -210,6 +224,12 @@ export function Home() {
                   <Icon name="arrow" />
                 </a>
               </>
+            ) : review.data && review.data.ctx.remaining === 0 ? (
+              <DayDone minutes={review.data.ctx.dailyMinutes}>
+                <a className="btn secondary block" href={href('test/setup', { n: ROOT_ID })}>
+                  Faire un test libre
+                </a>
+              </DayDone>
             ) : plan.queue.length === 0 ? (
               <>
                 <p className="strong">Vous êtes à jour.</p>
@@ -226,7 +246,11 @@ export function Home() {
                   <p className="today-total">
                     <strong>{plan.queue.length}</strong> {plan.queue.length > 1 ? 'cartes à réviser' : 'carte à réviser'}
                   </p>
-                  <p className="today-origin">Issues de votre programme étudié</p>
+                  <p className="today-origin">
+                    {review.data && review.data.ctx.remaining < review.data.ctx.dailyMinutes
+                      ? `Il vous reste ${formatMinutes(review.data.ctx.remaining)} aujourd'hui`
+                      : `Environ ${formatMinutes(plan.queue.length)}, sur votre programme étudié`}
+                  </p>
                 </div>
                 <dl className="today-split">
                   <div>
@@ -241,6 +265,12 @@ export function Home() {
                     <dt>Nouvelles</dt>
                     <dd>{plan.fresh.length}</dd>
                   </div>
+                  {plan.soon.length + plan.early.length > 0 && (
+                    <div>
+                      <dt>En avance</dt>
+                      <dd>{plan.soon.length + plan.early.length}</dd>
+                    </div>
+                  )}
                 </dl>
                 <a className="btn primary block" href={href('review')}>
                   Commencer ma révision
@@ -270,15 +300,22 @@ export function Home() {
                 </span>
                 <span className="week-date" aria-hidden="true">
                   {d.date}
+                  {d.state === 'done' && <SeasonPiece piece="day" className="day-mark" />}
                 </span>
               </li>
             ))}
           </ol>
           <div className="week-foot">
-            <span className="legend">
-              <span className="swatch done" aria-hidden="true" /> Révisé
-              <span className="swatch none" aria-hidden="true" /> Sans révision
-            </span>
+            {/* Lot E : Noël gourmand V10 retire la légende (seul « Voir l'activité » demeure) */}
+            {season !== 'noel' && (
+              <span className="legend">
+                <span className="swatch done" aria-hidden="true">
+                  <SeasonPiece piece="day" className="legend-mark" />
+                </span>{' '}
+                Révisé
+                <span className="swatch none" aria-hidden="true" /> Sans révision
+              </span>
+            )}
             <a className="text-link" href={href('stats')}>
               Voir l'activité <Icon name="arrow" />
             </a>

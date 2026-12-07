@@ -62,6 +62,54 @@ function withRepeatIfNeeded(s: TestSession, cardId: string, rec: AnswerRecord): 
   return { ...s, repeatIds: [...(s.repeatIds ?? []), cardId] };
 }
 
+/**
+ * v1.3 (lot A, correction B1) : ajuste une révision en cours au temps encore disponible aujourd'hui.
+ * `allowed` = temps du jour moins les passages déjà enregistrés aujourd'hui (toutes séances, reprises comprises).
+ * Passages restants de la séance : cartes non encore vues, reprises en attente, et la carte affichée tant que son
+ * évaluation n'est pas enregistrée. S'ils dépassent `allowed`, sont retirés dans l'ordre : les cartes non vues non
+ * protégées (de la fin vers le début), les cartes non vues protégées (minimum quotidien), les reprises en attente,
+ * puis la carte affichée si l'utilisateur n'y a pas encore répondu. Les réponses déjà données ne sont jamais
+ * touchées. Si plus rien ne reste : séance terminée (ou abandonnée si aucune réponse n'avait été donnée).
+ * Appliqué à chaque enregistrement et à la reprise d'une révision (repo.saveEvaluatedTransition,
+ * repo.refitRevisionSession) : séance de la 1.2.0, passage de minuit, temps modifié, séance interrompue.
+ */
+export function fitToToday(s: TestSession, allowed: number, now: string): TestSession {
+  if (s.mode !== 'revision' || s.status !== 'in_progress' || s.phase === 'correction') return s;
+  const first = s.cardIds.length;
+  const repeats = s.repeatIds ?? [];
+  const cur = s.currentIndex;
+  const curAnswer = currentAnswer(s);
+  const curLocked = curAnswer !== undefined;
+  const curRecorded = ratingOf(curAnswer) !== undefined;
+  const laterFirst = s.cardIds.map((id, j) => ({ id, j })).filter((x) => x.j > cur);
+  const laterRepeats = repeats.map((id, k) => ({ id, k })).filter((x) => first + x.k > cur);
+  const pending = laterFirst.length + laterRepeats.length + (curRecorded ? 0 : 1);
+  let excess = pending - Math.max(0, Math.floor(allowed));
+  if (excess <= 0) return s;
+  const protect = new Set(s.fit?.protect ?? []);
+  const dropFirst = new Set<number>();
+  const dropRepeat = new Set<number>();
+  const take = <T>(items: T[], drop: (x: T) => void) => {
+    for (let i = items.length - 1; i >= 0 && excess > 0; i--) {
+      drop(items[i]!);
+      excess--;
+    }
+  };
+  take(laterFirst.filter((x) => !protect.has(x.id)), (x) => dropFirst.add(x.j));
+  take(laterFirst.filter((x) => protect.has(x.id)), (x) => dropFirst.add(x.j));
+  take(laterRepeats, (x) => dropRepeat.add(x.k));
+  const dropCurrent = excess > 0 && !curLocked;
+  const cardIds = s.cardIds.filter((_, j) => !dropFirst.has(j) && !(dropCurrent && j === cur && cur < first));
+  const repeatIds = repeats.filter((_, k) => !dropRepeat.has(k) && !(dropCurrent && first + k === cur));
+  const next: TestSession = { ...s, cardIds, ...(s.repeatIds ? { repeatIds } : {}), updatedAt: now };
+  if (!dropCurrent) return next;
+  // Plus aucun passage possible aujourd'hui : la révision du jour prend fin
+  const answered = Object.keys(s.answers).length + Object.keys(s.repeatAnswers ?? {}).length;
+  const total = cardIds.length + repeatIds.length;
+  if (answered === 0 || total === 0) return { ...s, status: 'abandoned', updatedAt: now };
+  return { ...next, currentIndex: total - 1, status: 'finished', finishedAt: now };
+}
+
 /** Évalue une réponse de QCM (justesse objective). */
 export function gradeMcq(
   card: Pick<Card, 'formatQuestion' | 'correctOptionId'>,

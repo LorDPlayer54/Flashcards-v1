@@ -7,9 +7,9 @@ import { comparable } from '../../domain/text';
 import { nodeProgress, progressOf, setUnits, unitsUnder, type CheckState } from '../../program/studied';
 import { breadcrumb, ROOT_ID, type TaxNode } from '../../taxonomy/tree';
 import { useApp } from '../AppContext';
-import { ErrorNotice, errorMessage, Icon, Monogram, plural, Ring, TopBar } from '../components/common';
+import { ErrorNotice, errorMessage, Icon, Monogram, plural, Ring, TopBar, useBackTo, Disclosure } from '../components/common';
 import { monogramsFor } from '../monogram';
-import { href, type Route } from '../router';
+import { href, libraryHref, type Route } from '../router';
 
 function TriBox({ state, label, disabled, onToggle }: { state: CheckState; label: string; disabled: boolean; onToggle: () => void }) {
   return (
@@ -33,6 +33,8 @@ function matches(n: TaxNode, q: string): boolean {
 }
 
 export function Program({ route }: { route: Route }) {
+  // Retours du 7 décembre : retour à l'écran d'origine (Plus, Accueil, Bibliothèque)
+  const nav = useBackTo(route.query.get('n') ? libraryHref(route.query.get('n')!) : href('library'), 'Bibliothèque');
   const { tax, studiedUnits, setStudiedUnits } = useApp();
   const requested = route.query.get('n');
   const [saving, setSaving] = useState(false);
@@ -89,9 +91,7 @@ export function Program({ route }: { route: Route }) {
             <span className="tree-bullet" aria-hidden="true" />
           ) : (
             <button type="button" className="tree-toggle" aria-expanded={open} aria-label={`${open ? 'Replier' : 'Déplier'} ${n.label}`} onClick={() => flip(n.id)}>
-              <svg className="chev-icon" viewBox="0 0 24 24" aria-hidden="true">
-                <path d="M6 9l6 6 6-6" />
-              </svg>
+              <Disclosure open={open} />
             </button>
           )}
           {depth === 0 && <Monogram text={monos.get(n.label) ?? '?'} size="sm" />}
@@ -133,7 +133,7 @@ export function Program({ route }: { route: Route }) {
 
   return (
     <div className="page program">
-      <TopBar title="Mon programme étudié" back={href('library')} backLabel="Bibliothèque" lead="Sélectionnez les notions que vous avez déjà vues en cours." />
+      <TopBar title="Mon programme étudié" back={nav.back} backLabel={nav.backLabel} lead="Sélectionnez les notions que vous avez déjà vues en cours." />
 
       {tax.root.total === 0 ? (
         <section className="card-block">

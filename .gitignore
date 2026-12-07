@@ -1,8 +1,11 @@
 node_modules/
 dist/
+dist-revue/
 # Ne jamais publier de CSV réels ni de sauvegardes personnelles
 *.csv
 !fixtures/*.csv
 *.json.bak
 flashcards-sauvegarde-*.json
+flashcards-sauvegarde*.json
+flashcards-avant-restauration*.json
 data/

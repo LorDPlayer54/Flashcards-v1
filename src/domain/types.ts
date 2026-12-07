@@ -52,6 +52,13 @@ export interface Card {
   updatedAt: string;
   /** Lot 3B : date de la dernière modification faite dans l'application (formulaire ou fusion de libellés) */
   editedAt?: string;
+  /**
+   * v1.3 : début de l'historique individuel de la carte, c'est-à-dire de sa question actuelle. Fixé quand la question
+   * est remplacée (lot B : modification classée « question différente ») : les évaluations antérieures restent des
+   * preuves pour la notion où la carte était classée, mais ne comptent plus pour la carte elle-même. Chaque évaluation
+   * porte la question évaluée (ReviewLogEntry.questionFrom). Absent : question d'origine.
+   */
+  historyFrom?: string;
 }
 
 export interface Collection {
@@ -179,6 +186,12 @@ export interface TestSession {
    */
   repeatIds?: string[];
   repeatAnswers?: Record<string, AnswerRecord>;
+  /**
+   * v1.3 (révision réglée sur le temps du jour, 1 minute par passage) : `protect` = nouvelles cartes du minimum
+   * quotidien, retirées en dernier quand la séance doit être raccourcie (voir tests/session.ts, fitToToday).
+   * `slack` : champ des premières constructions du lot A, plus lu. Absent : séance antérieure, ajustée quand même.
+   */
+  fit?: { slack?: number; protect?: string[] };
   status: SessionStatus;
   /**
    * Lot 3A, correction en fin de test : 'questions' pendant le test, puis 'correction' (séance toujours en cours)

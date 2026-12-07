@@ -1,6 +1,8 @@
 // Composants d'interface partagés.
 import type { ReactNode } from 'react';
-import { href, type Route } from '../router';
+import type { MarkKey, NavKey } from '../../theme/art/types';
+import { Marks, NavArt, useSeason } from '../../theme/SeasonArt';
+import { href, parseHash, previousHash, type Route } from '../router';
 
 // Refonte UX/UI : navigation à cinq destinations (Accueil, Biblio., Réviser, Stats, Plus). La recherche plein texte
 // reste disponible depuis la Bibliothèque (écran « search »).
@@ -38,7 +40,7 @@ export function Icon({ name, className }: { name: IconName; className?: string }
   );
 }
 
-const NAV: { path: string; label: string; icon: IconName }[] = [
+const NAV: { path: string; label: string; icon: IconName & NavKey }[] = [
   { path: '', label: 'Accueil', icon: 'home' },
   { path: 'library', label: 'Biblio.', icon: 'library' },
   { path: 'review', label: 'Réviser', icon: 'review' },
@@ -46,20 +48,70 @@ const NAV: { path: string; label: string; icon: IconName }[] = [
   { path: 'more', label: 'Plus', icon: 'more' },
 ];
 /** Onglet actif pour les écrans secondaires */
-const SECTION_OF: Record<string, string> = { import: 'more', restore: 'more', labels: 'more', search: 'library', program: 'library', card: 'library', guide: 'more' };
+const SECTION_OF: Record<string, string> = { import: 'more', restore: 'more', labels: 'more', search: 'library', program: 'library', card: 'library', guide: 'more', cards: 'more' };
 
 export function BottomNav({ route }: { route: Route }) {
   const first = route.path[0] ?? '';
-  const current = SECTION_OF[first] ?? first;
+  // 1.3.0 : une carte ouverte depuis « Créer ou modifier des cartes » reste sous l'onglet Plus
+  const current = first === 'card' && previousHash()?.startsWith('#/cards') ? 'more' : (SECTION_OF[first] ?? first);
+  // Lot E : pendant un habillage saisonnier, les 5 icônes illustrées des maquettes remplacent les pictogrammes
+  const season = useSeason();
   return (
     <nav className="bottom-nav" aria-label="Navigation principale">
       {NAV.map((n) => (
         <a key={n.path} href={href(n.path)} className={current === n.path ? 'active' : ''} aria-current={current === n.path ? 'page' : undefined}>
-          <Icon name={n.icon} className="nav-icon" />
+          {season ? <NavArt name={n.icon} /> : <Icon name={n.icon} className="nav-icon" />}
           <span className="nav-label">{n.label}</span>
         </a>
       ))}
     </nav>
+  );
+}
+
+/** Écrans d'origine reconnus pour un retour naturel, avec le libellé du bouton Retour */
+const ORIGIN_LABELS: Record<string, string> = {
+  '': 'Accueil',
+  library: 'Bibliothèque',
+  more: 'Plus',
+  stats: 'Statistiques',
+  review: 'Réviser',
+  search: 'Recherche',
+  program: 'Programme étudié',
+  labels: 'Libellés',
+  guide: 'Guide',
+  card: 'Carte',
+  import: 'Importer',
+  restore: 'Restauration',
+  cards: 'Cartes',
+};
+
+/** Écran qui a ouvert l'écran courant (pile de navigation de la session), s'il est reconnu. */
+export function originOf(prev: string | null = previousHash()): { hash: string; label: string } | null {
+  if (!prev) return null;
+  const label = ORIGIN_LABELS[parseHash(prev).path[0] ?? ''];
+  return label === undefined ? null : { hash: prev, label };
+}
+
+/**
+ * Retours d'essai du 7 décembre 2026 : le bouton Retour ramène à l'écran d'où l'on vient (Plus, Bibliothèque,
+ * Accueil…), par un retour naturel dans l'historique ; à défaut (ouverture directe, rechargement), à l'écran prévu.
+ */
+export function useBackTo(fallback: string, fallbackLabel: string): { back: string | (() => void); backLabel: string } {
+  const origin = originOf();
+  return origin ? { back: () => window.history.back(), backLabel: origin.label } : { back: fallback, backLabel: fallbackLabel };
+}
+
+/**
+ * Retours d'essai du 7 décembre 2026 : indicateur de dépliage commun (rond, chevron épais, pivote à l'ouverture), à la
+ * place des flèches « ˅ » et des petits chevrons. Décoratif : l'état est porté par aria-expanded sur le bouton.
+ */
+export function Disclosure({ open, className = '' }: { open: boolean; className?: string }) {
+  return (
+    <span className={`disclosure-chev${open ? ' open' : ''}${className ? ` ${className}` : ''}`} aria-hidden="true">
+      <svg viewBox="0 0 24 24" focusable="false">
+        <path d="M7 10l5 5 5-5" />
+      </svg>
+    </span>
   );
 }
 
@@ -92,6 +144,8 @@ export function TopBar({
   eyebrow,
   lead,
   backLabel = 'Retour',
+  art,
+  artBesideTitle = false,
 }: {
   title: string;
   back?: string | (() => void);
@@ -99,6 +153,10 @@ export function TopBar({
   eyebrow?: string;
   lead?: ReactNode;
   backLabel?: string;
+  /** Lot E : petites marques saisonnières à droite de l'en-tête (rien hors saison) */
+  art?: readonly MarkKey[];
+  /** Lot E : marque accolée au titre (maquettes : « Plus ») plutôt que dans le coin de l'en-tête */
+  artBesideTitle?: boolean;
 }) {
   const backEl = back ? (
     typeof back === 'string' ? (
@@ -113,17 +171,35 @@ export function TopBar({
       </button>
     )
   ) : null;
+  const season = useSeason();
+  const withArt = Boolean(season && art && art.length);
+  const main = (
+    <>
+      {eyebrow && <p className="pretitle">{eyebrow}</p>}
+      <h1 className="top-title">
+        {title}
+        {withArt && artBesideTitle && art && <Marks names={art} className="title-art" />}
+      </h1>
+      {lead && <p className="lead">{lead}</p>}
+    </>
+  );
   return (
-    <header className="top-bar">
+    <header className={withArt ? 'top-bar with-art' : 'top-bar'}>
       {(backEl || right) && (
         <div className="top-row">
           {backEl ?? <span />}
           {right}
         </div>
       )}
-      {eyebrow && <p className="pretitle">{eyebrow}</p>}
-      <h1 className="top-title">{title}</h1>
-      {lead && <p className="lead">{lead}</p>}
+      {withArt && art && !artBesideTitle ? (
+        <div className="top-main">
+          {/* placée avant le texte : le titre contourne la marque, les lignes suivantes gardent toute la largeur */}
+          <Marks names={art} className={`head-art n${art.length}`} />
+          {main}
+        </div>
+      ) : (
+        main
+      )}
     </header>
   );
 }

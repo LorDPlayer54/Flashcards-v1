@@ -6,11 +6,12 @@ import { getCards, getSession } from '../../storage/repo';
 import { currentScope, currentScopeLabel } from '../../taxonomy/labelMerge';
 import { breakdown, partitionAvailable, summarize, type BreakdownRow } from '../../tests/session';
 import { useApp } from '../AppContext';
-import { ErrorNotice, errorMessage, formatDuration, Icon, Monogram, plural, TopBar } from '../components/common';
+import { ErrorNotice, errorMessage, formatDuration, Icon, Monogram, plural, TopBar, Disclosure } from '../components/common';
 import { monogramOf, monogramsFor } from '../monogram';
 import { ROOT_ID } from '../../taxonomy/tree';
 import { RichText } from '../components/RichText';
 import { href, navigate } from '../router';
+import { Mark, SeasonPiece } from '../../theme/SeasonArt';
 
 export function TestSummary({ sessionId }: { sessionId: string }) {
   const { db, setPendingScope, setPendingConfig, tax, metas, labelRules } = useApp();
@@ -70,7 +71,8 @@ export function TestSummary({ sessionId }: { sessionId: string }) {
   const retryErrors = () => {
     if (errorsSplit.available.length === 0) return;
     setPendingScope({ kind: 'cards', cardIds: errorsSplit.available, label: `Erreurs — ${session.scopeLabel}` });
-    navigate('test/setup', { from: 'selection' });
+    // ?s= : la sélection peut être recalculée depuis ce bilan si la page est rechargée (retours du 7 décembre)
+    navigate('test/setup', { from: 'selection', s: session.sessionId });
   };
 
   const isRevision = session.mode === 'revision';
@@ -119,6 +121,7 @@ export function TestSummary({ sessionId }: { sessionId: string }) {
       {labelNow !== session.scopeLabel && <p className="muted small">Lancé sur « {session.scopeLabel} » (niveau renommé depuis).</p>}
 
       <section className="sum-hero" aria-label="Synthèse de la séance">
+        <SeasonPiece piece="bilan" className="bilan-art" />
         {isRevision && (
           <p className="sum-status">
             <span className="sum-check" aria-hidden="true">✓</span>
@@ -155,7 +158,10 @@ export function TestSummary({ sessionId }: { sessionId: string }) {
       {sum.mcq.answered > 0 && (
         <section className="sum-section">
           <div className="sum-head">
-            <h2>Résultats QCM</h2>
+            <h2>
+              Résultats QCM
+              <Mark name="truffle" className="tiny-mark after" />
+            </h2>
             <span>{plural(sum.mcq.answered, 'réponse', 'réponses')}</span>
           </div>
           <p className="sum-qcm">
@@ -179,7 +185,10 @@ export function TestSummary({ sessionId }: { sessionId: string }) {
       {evalTotal > 0 && (
         <section className="sum-section">
           <div className="sum-head">
-            <h2>{isRevision ? 'Vos évaluations' : 'Questions ouvertes'}</h2>
+            <h2>
+              {isRevision ? 'Vos évaluations' : 'Questions ouvertes'}
+              {sum.mcq.answered === 0 && <Mark name="truffle" className="tiny-mark after" />}
+            </h2>
             <span>{isRevision ? 'Premier passage' : plural(sum.open.answered, 'autoévaluation', 'autoévaluations')}</span>
           </div>
           {!isRevision && <p className="sum-sub">Votre appréciation après avoir consulté la réponse attendue.</p>}
@@ -278,9 +287,7 @@ export function TestSummary({ sessionId }: { sessionId: string }) {
                           : 'Autoévaluation : À revoir'}
                       </span>
                     </span>
-                    <span className="chev" aria-hidden="true">
-                      {expanded ? '˄' : '˅'}
-                    </span>
+                    <Disclosure open={expanded} />
                   </button>
                   {expanded && (
                     <div className="error-detail">
@@ -402,7 +409,7 @@ function SummaryDetails({
           <strong>Pour aller plus loin</strong>
           <small>{[hasTables && 'Résultats par matière et difficulté', hasTime && 'Temps de la séance'].filter(Boolean).join(' · ')}</small>
         </span>
-        <Icon name="chevron" />
+        <Disclosure open={open} />
       </button>
       {open && (
         <div id="sum-details">

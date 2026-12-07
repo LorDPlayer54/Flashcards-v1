@@ -201,7 +201,7 @@ describe('réimportation', () => {
     expect(plan.unchanged).toBe(1);
     expect(plan.toUpdate).toHaveLength(1);
     expect(plan.toUpdate[0]!.existing.cardId).toBe('c1');
-    expect(plan.toUpdate[0]!.majorChange).toBe(true);
+    expect(plan.toUpdate[0]!.change).toBe('reworded'); // réponse complétée : vérification (lot B)
     expect(plan.toAdd.map((d) => d.externalId)).toEqual(['A4']);
     expect(plan.keptAbsent).toBe(1); // A3 conservée
   });

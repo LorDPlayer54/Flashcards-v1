@@ -8,7 +8,7 @@ import { similarLabelGroups, similarLabels, type LabelLevel, type LabelRule } fr
 import { childNodeId, LEVEL_LABELS, nodePathLabel, ROOT_ID, type TaxNode } from '../../taxonomy/tree';
 import { useApp } from '../AppContext';
 import { searchable } from '../../domain/text';
-import { ConfirmDialog, ErrorNotice, errorMessage, Icon, num, plural, SavedNotice, Segmented, TopBar } from '../components/common';
+import { ConfirmDialog, ErrorNotice, errorMessage, Icon, num, plural, SavedNotice, Segmented, TopBar, useBackTo } from '../components/common';
 import { href, libraryHref, navigate, type Route } from '../router';
 
 const LEVEL_PLURAL: Record<LabelLevel, string> = { matiere: 'Matières', theme: 'Thèmes', lecon: 'Leçons', notion: 'Notions' };
@@ -34,6 +34,7 @@ export function Labels({ route }: { route: Route }) {
 }
 
 function Overview() {
+  const nav = useBackTo(href('more'), 'Plus');
   const { db, tax, reload } = useApp();
   const groups = useMemo(() => similarLabelGroups(tax), [tax]);
   const [rules, setRules] = useState<LabelRule[] | null>(null);
@@ -82,7 +83,7 @@ function Overview() {
 
   return (
     <div className="page labels-v1">
-      <TopBar title="Libellés" eyebrow="Bibliothèque" back={href('more')} backLabel="Plus" lead="Repérez les écritures semblables et réunissez-les en toute confiance." />
+      <TopBar art={['ginger']} title="Libellés" eyebrow="Bibliothèque" back={nav.back} backLabel={nav.backLabel} lead="Repérez les écritures semblables et réunissez-les en toute confiance." />
       <div className="search-field">
         <Icon name="search" />
         <input type="search" value={filter} onChange={(e) => setFilter(e.target.value)} placeholder="Chercher un libellé" aria-label="Chercher un libellé" autoComplete="off" />

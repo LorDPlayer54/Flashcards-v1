@@ -4,13 +4,32 @@ import { newId } from '../domain/text';
 import { applyRulesToDrafts, computeContentHash, type CardDraft } from '../imports/buildCards';
 import type { CardContent } from '../library/cardForm';
 import { planImport, type ImportPlan } from '../imports/importPlan';
-import { introducedFromLog, newRemainingToday, planReview, sameQueue, type ReviewPlan } from '../review/queue';
-import { applyFreeTest, applyRevision, DEFAULT_NEW_PER_DAY, type FreeSignal, type Rating, type ReviewLogEntry, type ReviewState } from '../review/schedule';
+import { dayContext, freeTestInfo, passagesFromLog, planDay, sameQueue, type DayContext, type ReviewPlan } from '../review/queue';
+import { addDays, applyFreeTest, applyRevision, localDay, type AccelMark, type FreeSignal, type Rating, type ReviewLogEntry, type ReviewState } from '../review/schedule';
+import { classifyChange, type ChangeKind } from '../imports/changeKind';
+import {
+  ACCEL_OUTCOMES_KEY,
+  applyDecision,
+  asSecondSuccess,
+  chooseTarget,
+  individualHistory,
+  isFirstSeries,
+  sameQuestion,
+  notionEvidence,
+  notionLevel,
+  outcomeOf,
+  parseSamples,
+  pushOutcome,
+  type AccelSamples,
+  type HistoryEntry,
+  type NotionLevel,
+} from '../review/acceleration';
+import { DAILY_MINUTES_KEY, dailyMinutesError, parseDailyMinutes } from '../review/dailyTime';
 import { addMergeRules, applyLabelRules, LABEL_RULES_KEY, type LabelLevel, type LabelRule } from '../taxonomy/labelMerge';
-import { buildTaxonomy, nodeDepth, nodeIdFor, pathInScope, pathKeyOf, ROOT_ID, scopeKeyBounds, segmentsOf } from '../taxonomy/tree';
+import { buildTaxonomy, nodeDepth, nodeIdFor, pathInScope, pathKeyOf, ROOT_ID, scopeKeyBounds, segmentsOf, segmentsOfNodeId } from '../taxonomy/tree';
 import { effectiveStudied, parseStudied, STUDIED_KEY, studiedMetas, toStored, unitsFromHistory, type StudiedProgram } from '../program/studied';
 import { applyTestFilters, NO_FILTERS, resolveScope } from '../tests/selection';
-import { createSession, ratingOf, withDeadline } from '../tests/session';
+import { createSession, fitToToday, ratingOf, withDeadline } from '../tests/session';
 import type { DB } from './db';
 
 /**
@@ -28,6 +47,64 @@ function stripUndefined<T extends object>(obj: T): T {
   const out = {} as T;
   for (const [k, v] of Object.entries(obj)) if (v !== undefined) (out as Record<string, unknown>)[k] = v;
   return out;
+}
+
+/**
+ * v1.3 (correction I4) : avant qu'une question quitte sa notion (carte supprimée, seule ou avec sa collection, ou
+ * progression réinitialisée), ses évaluations sont rattachées à la notion où elle était classée (champ `unit`), y
+ * compris celles enregistrées avant la v1.3 : elles restent des preuves pour cette notion. Les évaluations antérieures
+ * à Card.historyFrom appartiennent à une ancienne question et ne sont pas touchées. La migration v4 n'a ainsi pas à
+ * réécrire tout l'historique.
+ */
+async function settleUnits(
+  log: { index(name: 'byCard'): { getAll(q: string): Promise<ReviewLogEntry[]> }; put(v: ReviewLogEntry): Promise<unknown> },
+  card: Pick<Card, 'cardId' | 'pathKey' | 'historyFrom'>,
+): Promise<string | undefined> {
+  const writes: Promise<unknown>[] = [];
+  let lastAt: string | undefined;
+  for (const e of await log.index('byCard').getAll(card.cardId)) {
+    if (!lastAt || e.at > lastAt) lastAt = e.at;
+    if (e.unit !== card.pathKey && sameQuestion(e, card.historyFrom)) writes.push(log.put({ ...e, unit: card.pathKey }));
+  }
+  await Promise.all(writes);
+  return lastAt;
+}
+
+/** Date locale d'un horodatage (date du jour si l'horodatage n'est pas une date). */
+function dayOfIso(iso: string): string {
+  const t = Date.parse(iso);
+  return localDay(Number.isNaN(t) ? new Date() : new Date(t));
+}
+
+/**
+ * v1.3 (lot B) : effet d'une modification de carte classée automatiquement (import ou formulaire), dans la transaction
+ * de l'appelant. Renvoie la valeur de Card.historyFrom à enregistrer.
+ *  - aucun changement ou changement léger : rien ;
+ *  - reformulation : la carte, si elle est déjà en révision, est proposée dès le lendemain pour vérification
+ *    (ReviewState.checkDay), sans changer son échéance ;
+ *  - question différente : nouvelle question. Ses évaluations passées restent des preuves pour sa notion (settleUnits),
+ *    son état de mémorisation est supprimé et son historique individuel recommence (historyFrom, postérieur à toutes
+ *    ses évaluations). Les remplacements successifs gardent chacun leurs preuves (ReviewLogEntry.questionFrom).
+ */
+async function applyChange(
+  states: { get(id: string): Promise<ReviewState | undefined>; put(v: ReviewState): Promise<unknown>; delete(id: string): Promise<unknown> },
+  log: Parameters<typeof settleUnits>[0],
+  existing: Card,
+  kind: ChangeKind,
+  now: string,
+  today: string,
+): Promise<string | undefined> {
+  if (kind === 'different') {
+    const lastAt = await settleUnits(log, existing);
+    await states.delete(existing.cardId);
+    return lastAt && lastAt >= now ? new Date(Date.parse(lastAt) + 1).toISOString() : now;
+  }
+  if (kind === 'reworded') {
+    const st = await states.get(existing.cardId);
+    const checkDay = addDays(today, 1);
+    if (st && st.dueDay > checkDay && (st.checkDay === undefined || st.checkDay > checkDay)) await states.put({ ...st, checkDay });
+  }
+  return existing.historyFrom;
 }
 
 export function toMeta(c: Card): CardMeta {
@@ -106,10 +183,13 @@ export async function countCards(db: DB): Promise<number> {
 
 /**
  * Supprime une carte et son état de mémorisation (même transaction).
- * L'historique des évaluations (reviewLog) et les sessions passées sont conservés.
+ * L'historique des évaluations (reviewLog) et les sessions passées sont conservés ; v1.3 : ses évaluations restent
+ * rattachées à la notion de la carte (settleUnits).
  */
 export async function deleteCard(db: DB, cardId: string): Promise<void> {
-  const tx = db.transaction(['cards', 'reviewStates'], 'readwrite');
+  const tx = db.transaction(['cards', 'reviewStates', 'reviewLog'], 'readwrite');
+  const card = await tx.objectStore('cards').get(cardId);
+  if (card) await settleUnits(tx.objectStore('reviewLog'), card);
   await Promise.all([tx.objectStore('cards').delete(cardId), tx.objectStore('reviewStates').delete(cardId), tx.done]);
 }
 
@@ -186,22 +266,26 @@ export async function createCard(
 /**
  * Modifie le contenu d'une carte, en une transaction :
  *  - identité et provenance conservées (cardId, collection, identifiant source, rang, fichier, date de création) ;
- *  - historique des révisions jamais modifié ; état de mémorisation conservé, ou supprimé (carte redevenue nouvelle)
- *    si `resetReview` — à n'utiliser qu'après le choix explicite de l'utilisatrice ;
+ *  - historique des révisions conservé ; v1.3 (lot B) : effet sur la mémorisation décidé par l'application selon le
+ *    classement de la modification (léger, reformulation, question différente ; voir applyChange), sans question ;
  *  - contrôle de concurrence : la carte doit être celle chargée dans le formulaire (`expectedUpdatedAt`),
  *    sinon CardConflictError et rien n'est écrit.
  */
 export async function updateCard(
   db: DB,
-  req: { cardId: string; expectedUpdatedAt: string; content: CardContent; resetReview: boolean; now?: string },
+  req: { cardId: string; expectedUpdatedAt: string; content: CardContent; now?: string; today?: string },
 ): Promise<Card> {
   const now = req.now ?? new Date().toISOString();
-  const tx = db.transaction(['cards', 'reviewStates'], 'readwrite');
+  const today = req.today ?? dayOfIso(now);
+  const tx = db.transaction(['cards', 'reviewStates', 'reviewLog'], 'readwrite');
   try {
     const cards = tx.objectStore('cards');
     const existing = await cards.get(req.cardId);
     if (!existing) throw new CardConflictError('Cette carte a été supprimée entre-temps.');
     if (existing.updatedAt !== req.expectedUpdatedAt) throw new CardConflictError();
+    // v1.3 (lot B) : effet décidé par l'application, sans question (voir applyChange)
+    const kind = classifyChange(existing, req.content);
+    const historyFrom = await applyChange(tx.objectStore('reviewStates'), tx.objectStore('reviewLog'), existing, kind, now, today);
     const card: Card = stripUndefined({
       ...req.content,
       ...derivedOf(req.content),
@@ -214,10 +298,9 @@ export async function updateCard(
       createdAt: existing.createdAt,
       updatedAt: now,
       editedAt: now,
+      historyFrom,
     });
-    const ops: Promise<unknown>[] = [guard(cards.put(card))];
-    if (req.resetReview) ops.push(guard(tx.objectStore('reviewStates').delete(card.cardId)));
-    await Promise.all([...ops, tx.done]);
+    await Promise.all([guard(cards.put(card)), tx.done]);
     return card;
   } catch (err) {
     tx.done.catch(() => undefined);
@@ -232,12 +315,14 @@ export async function updateCard(
 
 /** Supprime une collection et toutes ses cartes, atomiquement. Renvoie le nombre de cartes supprimées. */
 export async function deleteCollection(db: DB, collectionId: string): Promise<number> {
-  const tx = db.transaction(['cards', 'collections', 'reviewStates'], 'readwrite');
+  const tx = db.transaction(['cards', 'collections', 'reviewStates', 'reviewLog'], 'readwrite');
   const index = tx.objectStore('cards').index('byCollection');
   const states = tx.objectStore('reviewStates');
+  const log = tx.objectStore('reviewLog');
   let removed = 0;
   let cursor = await index.openCursor(IDBKeyRange.only(collectionId));
   while (cursor) {
+    await settleUnits(log, cursor.value);
     await states.delete(cursor.primaryKey);
     await cursor.delete();
     removed++;
@@ -278,18 +363,20 @@ const sameSet = (a: ReadonlySet<string>, b: ReadonlySet<string>) => a.size === b
  * Supprime, en UNE transaction, les cartes désignées (par identifiant) de plusieurs collections, avec leurs états de
  * mémorisation, et le registre des seules collections choisies en entier. L'instantané affiché est revalidé DANS la
  * transaction avant toute écriture : toute divergence (carte ajoutée, supprimée, déplacée, collection disparue)
- * annule tout. Historique (reviewLog), séances et réglages ne sont pas touchés. Une erreur annule l'ensemble.
+ * annule tout. Séances et réglages ne sont pas touchés ; l'historique (reviewLog) est conservé, ses lignes restant
+ * rattachées à la notion des cartes supprimées (v1.3, settleUnits). Une erreur annule l'ensemble.
  * `onProgress` (tests) est appelé après chaque suppression de carte.
  */
 export async function deleteSelection(db: DB, targets: readonly DeletionTarget[], onProgress?: (deleted: number) => void): Promise<DeletionOutcome> {
   if (targets.length === 0) throw new Error('Aucune sélection à supprimer.');
   const ids = targets.map((t) => t.collectionId);
   if (new Set(ids).size !== ids.length) throw new Error('Une collection est désignée plusieurs fois.');
-  const tx = db.transaction(['cards', 'reviewStates', 'collections'], 'readwrite');
+  const tx = db.transaction(['cards', 'reviewStates', 'collections', 'reviewLog'], 'readwrite');
   try {
     const cards = tx.objectStore('cards');
     const states = tx.objectStore('reviewStates');
     const collections = tx.objectStore('collections');
+    const log = tx.objectStore('reviewLog');
     const byCollection = cards.index('byCollection');
     const bail = (reason: string): DeletionOutcome => {
       tx.done.catch(() => undefined);
@@ -321,6 +408,8 @@ export async function deleteSelection(db: DB, targets: readonly DeletionTarget[]
     // 2. Écritures : cartes et états des seules cartes désignées, puis registre des collections choisies en entier
     let n = 0;
     for (const id of toDelete) {
+      const card = await cards.get(id);
+      if (card) await settleUnits(log, card);
       await Promise.all([cards.delete(id), states.delete(id)]);
       n++;
       onProgress?.(n);
@@ -351,16 +440,15 @@ export interface ImportOutcome {
   keptAbsent: number;
   /** Plan réellement appliqué (recalculé dans la transaction) */
   plan: ImportPlan;
-  /** Lot 2 : nombre d'états de mémorisation réinitialisés à la demande de l'utilisatrice */
-  reviewReset: number;
+  /** v1.3 (lot B) : cartes dont la question est devenue différente (reparties comme nouvelles) */
+  replaced: number;
+  /** v1.3 (lot B) : cartes reformulées, proposées le lendemain pour vérification */
+  toVerify: number;
 }
 
 export interface CommitImportOptions {
-  /**
-   * Lot 2 (§3.4) : cartes MODIFIÉES dont l'utilisatrice a choisi de réinitialiser l'état de mémorisation,
-   * carte par carte. Toutes les autres cartes gardent leur état et leurs échéances.
-   */
-  resetReviewFor?: readonly string[];
+  /** Date locale du jour (par défaut, celle de `now`) : sert à la vérification des cartes reformulées */
+  today?: string;
 }
 
 function draftToCard(d: CardDraft, collectionId: string, cardId: string, sourceFile: string, createdAt: string, now: string): Card {
@@ -407,11 +495,13 @@ export async function commitImport(
   now: string = new Date().toISOString(),
   options: CommitImportOptions = {},
 ): Promise<ImportOutcome> {
-  const tx = db.transaction(['cards', 'collections', 'reviewStates', 'settings'], 'readwrite');
+  const tx = db.transaction(['cards', 'collections', 'reviewStates', 'settings', 'reviewLog'], 'readwrite');
+  tx.done.catch(() => undefined); // lectures entre les écritures (lot B) : une annulation peut précéder l'attente finale
   const collections = tx.objectStore('collections');
   const cards = tx.objectStore('cards');
-  const reset = new Set(options.resetReviewFor ?? []);
-  let reviewReset = 0;
+  const today = options.today ?? dayOfIso(now);
+  let replaced = 0;
+  let toVerify = 0;
   try {
     let collection: Collection;
     let existing: Card[] = [];
@@ -441,14 +531,16 @@ export async function commitImport(
     for (const d of plan.toAdd) {
       ops.push(guard(cards.add(draftToCard(d, collection.collectionId, newId(), fileName, now, now))));
     }
+    // v1.3 (lot B) : chaque carte modifiée est classée et traitée automatiquement (voir applyChange)
+    const states = tx.objectStore('reviewStates');
+    const log = tx.objectStore('reviewLog');
     for (const u of plan.toUpdate) {
       // cardId et date de création conservés : la progression future reste attachée à la carte
-      ops.push(guard(cards.put(draftToCard(u.draft, collection.collectionId, u.existing.cardId, fileName, u.existing.createdAt, now))));
-      // Réinitialisation demandée explicitement pour CETTE carte modifiée (jamais pour une carte inchangée)
-      if (reset.has(u.existing.cardId)) {
-        ops.push(guard(tx.objectStore('reviewStates').delete(u.existing.cardId)));
-        reviewReset++;
-      }
+      const historyFrom = await applyChange(states, log, u.existing, u.change, now, today);
+      if (u.change === 'different') replaced++;
+      if (u.change === 'reworded') toVerify++;
+      const updatedCard = draftToCard(u.draft, collection.collectionId, u.existing.cardId, fileName, u.existing.createdAt, now);
+      ops.push(guard(cards.put(historyFrom ? { ...updatedCard, historyFrom } : updatedCard)));
     }
     await Promise.all([...ops, tx.done]);
     return {
@@ -458,7 +550,8 @@ export async function commitImport(
       unchanged: plan.unchanged,
       keptAbsent: plan.keptAbsent,
       plan,
-      reviewReset,
+      replaced,
+      toVerify,
     };
   } catch (err) {
     tx.done.catch(() => undefined); // évite une promesse rejetée non gérée
@@ -615,23 +708,30 @@ export async function getReviewLogForCard(db: DB, cardId: string): Promise<Revie
   return list.sort((a, b) => (a.at < b.at ? -1 : a.at > b.at ? 1 : Number(a.repeat) - Number(b.repeat)));
 }
 
-/** Nombre de cartes introduites (vues nouvelles) le jour donné, d'après l'historique : voir introducedFromLog. */
-export async function countIntroducedOn(db: DB, day: string): Promise<number> {
-  return introducedFromLog(await db.getAllFromIndex('reviewLog', 'byDay', day), day);
+/**
+ * v1.3 : données du jour pour composer une séance (historique du jour, réponses de test libre) et contexte
+ * correspondant. Le temps du jour est lu par l'appelant (réglage `dailyMinutes`).
+ */
+export async function loadDayContext(db: DB, today: string, dailyMinutes: number, states: ReadonlyMap<string, ReviewState>): Promise<DayContext> {
+  const tx = db.transaction('reviewLog');
+  const [dayLog, libre] = await Promise.all([tx.store.index('byDay').getAll(today), tx.store.index('byMode').getAll('libre')]);
+  return dayContext(dailyMinutes, dayLog, libre, (id) => states.has(id), today);
 }
 
+/** Ancien réglage « Nouvelles cartes par jour » (jusqu'à la 1.2) : n'est plus lu depuis la v1.3, valeur conservée. */
 export const NEW_PER_DAY_KEY = 'newCardsPerDay';
 /** Lot 4 : date de la dernière sauvegarde exportée depuis cet appareil */
 export const LAST_BACKUP_KEY = 'lastBackupAt';
 
-export async function getNewPerDay(db: DB): Promise<number> {
-  const v = await getSetting<number>(db, NEW_PER_DAY_KEY, DEFAULT_NEW_PER_DAY);
-  return Number.isFinite(v) && v >= 0 ? Math.floor(v) : DEFAULT_NEW_PER_DAY;
+/** v1.3 : temps de révision par jour choisi par l'utilisateur ; null s'il n'a jamais été choisi. */
+export async function getDailyMinutes(db: DB): Promise<number | null> {
+  return parseDailyMinutes(await getSetting<unknown>(db, DAILY_MINUTES_KEY, null));
 }
 
-export async function setNewPerDay(db: DB, n: number): Promise<void> {
-  if (!Number.isInteger(n) || n < 0 || n > 999) throw new Error('Le nombre de nouvelles cartes par jour doit être un entier entre 0 et 999.');
-  await setSetting(db, NEW_PER_DAY_KEY, n);
+export async function setDailyMinutes(db: DB, n: number): Promise<void> {
+  const e = dailyMinutesError(n);
+  if (e) throw new Error(e);
+  await setSetting(db, DAILY_MINUTES_KEY, n);
 }
 
 interface RatedEntry {
@@ -677,17 +777,25 @@ export function newlyAnswered(stored: TestSession, next: TestSession): { cardId:
  * Enregistre une transition de RÉVISION PROGRAMMÉE (lot 2) ou, depuis la v1.2, de TEST LIBRE, dans UNE transaction :
  *  - mêmes contrôles que saveSessionTransition (session en cours, révision attendue, sinon StaleSessionError) ;
  *  - révision : pour chaque nouvelle évaluation du premier passage, nouvel état calculé à partir de l'état EN BASE
- *    (applyRevision) + ligne d'historique ; reprise de fin de séance : ligne d'historique seulement ;
+ *    (applyRevision, puis décision d'accélération à la deuxième bonne réponse de suite, v1.3) + ligne d'historique ;
+ *    reprise de fin de séance : ligne d'historique seulement ;
  *  - test libre : pour chaque nouvelle réponse, applyFreeTest ; si elle a un effet, nouvel état + ligne d'historique
- *    marquée « libre » ; sinon rien ;
+ *    marquée « libre » ; sinon (v1.3) ligne d'historique « libre » sans effet, qui compte pour la maîtrise de la notion ;
+ *  - v1.3 : chaque ligne porte la notion de la carte (`unit`) ; le résultat d'une carte marquée par l'accélération
+ *    alimente le contrôle automatique (réglage accelOutcomes) ;
+ *  - v1.3 (correction B1) : une révision est ajustée au temps encore disponible aujourd'hui (fitToToday), d'après le
+ *    temps du jour et les passages déjà enregistrés aujourd'hui, ceux de cette transition compris. La séance
+ *    enregistrée, éventuellement raccourcie, est renvoyée : l'écran l'adopte (SessionController).
  * Tout ou rien : la session, l'état et l'historique ne peuvent pas diverger. Une réponse n'est comparée qu'à la
  * session enregistrée : une reprise, un rechargement ou un autre onglet ne peuvent pas l'appliquer deux fois.
  * Une carte supprimée entre-temps n'obtient pas d'état (pas d'orphelin).
  */
-export async function saveEvaluatedTransition(db: DB, next: TestSession, today: string, nowIso: string = new Date().toISOString()): Promise<void> {
+export async function saveEvaluatedTransition(db: DB, next: TestSession, today: string, nowIso: string = new Date().toISOString()): Promise<TestSession> {
   const rev = next.mode === 'revision';
   const expected = sessionRevision(next) - 1;
-  const tx = db.transaction(['sessions', 'reviewStates', 'reviewLog', 'cards'], 'readwrite');
+  const tx = db.transaction(['sessions', 'reviewStates', 'reviewLog', 'cards', 'settings'], 'readwrite');
+  // Lectures après les premières écritures (B1, I4) : une annulation peut survenir avant l'attente finale
+  tx.done.catch(() => undefined);
   try {
     const sessions = tx.objectStore('sessions');
     const stored = await sessions.get(next.sessionId);
@@ -705,8 +813,18 @@ export async function saveEvaluatedTransition(db: DB, next: TestSession, today: 
 
     const states = tx.objectStore('reviewStates');
     const log = tx.objectStore('reviewLog');
+    const cards = tx.objectStore('cards');
+    const settings = tx.objectStore('settings');
     const ops: Promise<unknown>[] = [];
-    const entryOf = (cardId: string, rating: Rating, correct: boolean | undefined, repeat: boolean, prev: ReviewState | undefined, after: ReviewState | undefined): ReviewLogEntry => ({
+    const entryOf = (
+      cardId: string,
+      rating: Rating,
+      correct: boolean | undefined,
+      repeat: boolean,
+      prev: ReviewState | undefined,
+      after: ReviewState | undefined,
+      extra: { unit?: string; noEffect?: boolean; accel?: AccelMark; question?: string } = {},
+    ): ReviewLogEntry => ({
       logId: newId(),
       cardId,
       sessionId: next.sessionId,
@@ -719,27 +837,84 @@ export async function saveEvaluatedTransition(db: DB, next: TestSession, today: 
       ...(prev ? { previousDueDay: prev.dueDay } : {}),
       intervalDays: after?.intervalDays ?? 0,
       dueDay: after?.dueDay ?? today,
+      ...(extra.unit !== undefined ? { unit: extra.unit } : {}),
+      ...(extra.noEffect ? { noEffect: true as const } : {}),
+      ...(extra.accel !== undefined ? { accel: extra.accel } : {}),
+      ...(extra.question !== undefined ? { questionFrom: extra.question } : {}),
     });
+    // Contrôle automatique de l'accélération : lu au premier besoin, écrit une fois en fin de transition
+    let samples: AccelSamples | null = null;
+    let samplesChanged = false;
+    const loadSamples = async () => (samples ??= parseSamples((await settings.get(ACCEL_OUTCOMES_KEY))?.value));
+    const record = async (prev: ReviewState | undefined, after: ReviewState | undefined, rating: Rating) => {
+      const o = outcomeOf(prev, after, rating, today);
+      if (!o) return;
+      samples = pushOutcome(await loadSamples(), o);
+      samplesChanged = true;
+    };
+    /** Maîtrise de la notion d'une carte (corrections B2 et I4, voir notionHistories) */
+    const levelOf = async (card: Card): Promise<NotionLevel> => {
+      if (!card.notion || !card.notion.trim()) return 'none';
+      return notionLevel(notionEvidence(await notionHistories(cards, log, card)));
+    };
+
     if (next.mode === 'revision') {
       for (const r of newlyRated(stored, next)) {
         const prev = await states.get(r.cardId);
-        const exists = (await tx.objectStore('cards').count(r.cardId)) > 0;
-        const after = r.repeat ? prev : applyRevision(prev, r.cardId, r.rating, today, nowIso);
-        if (!r.repeat && after && exists) ops.push(guard(states.put(after)));
-        ops.push(guard(log.add(entryOf(r.cardId, r.rating, r.correct, r.repeat, prev, after))));
+        const card = await cards.get(r.cardId);
+        const unit = card?.pathKey;
+        const question = card?.historyFrom;
+        if (r.repeat) {
+          ops.push(guard(log.add(entryOf(r.cardId, r.rating, r.correct, true, prev, prev, { unit, question }))));
+          continue;
+        }
+        let after = applyRevision(prev, r.cardId, r.rating, today, nowIso);
+        let accel: AccelMark | undefined;
+        if (card && (r.rating === 'good' || r.rating === 'easy')) {
+          const own = individualHistory(await log.index('byCard').getAll(r.cardId), card.historyFrom);
+          // Point de décision : première série de deux bonnes réponses (I2) ; carte jamais révisée réussie en test libre (I3)
+          const seeded = !prev && freeTestInfo(own, () => false, today).successBefore.has(r.cardId);
+          if (seeded) after = asSecondSuccess(after, r.rating, today);
+          if (seeded || (prev && isFirstSeries(own, r.rating, today))) {
+            after = applyDecision(after, r.rating, chooseTarget(await levelOf(card), await loadSamples(), r.cardId, today), today);
+            accel = after.accel;
+          }
+        }
+        await record(prev, after, r.rating);
+        if (card) ops.push(guard(states.put(after)));
+        ops.push(guard(log.add(entryOf(r.cardId, r.rating, r.correct, false, prev, after, { unit, accel, question }))));
       }
     } else {
       for (const r of newlyAnswered(stored, next)) {
-        if ((await tx.objectStore('cards').count(r.cardId)) === 0) continue;
+        const card = await cards.get(r.cardId);
+        if (!card) continue;
         const prev = await states.get(r.cardId);
+        const correct = r.signal.kind === 'mcq' ? r.signal.correct : undefined;
         const after = applyFreeTest(prev, r.cardId, r.signal, today, nowIso);
-        if (!after) continue; // sans effet sur la mémorisation
+        if (!after) {
+          // v1.3 : sans effet sur l'état, mais historisée (maîtrise de la notion, carte ratée prioritaire)
+          const rating: Rating = r.signal.kind === 'mcq' ? (r.signal.correct ? 'good' : 'again') : r.signal.rating;
+          ops.push(guard(log.add(entryOf(r.cardId, rating, correct, false, prev, prev, { unit: card.pathKey, noEffect: true, question: card.historyFrom }))));
+          continue;
+        }
+        await record(prev, after, after.lastRating);
         ops.push(guard(states.put(after)));
-        ops.push(guard(log.add(entryOf(r.cardId, after.lastRating, r.signal.kind === 'mcq' ? r.signal.correct : undefined, false, prev, after))));
+        ops.push(guard(log.add(entryOf(r.cardId, after.lastRating, correct, false, prev, after, { unit: card.pathKey, question: card.historyFrom }))));
       }
     }
-    ops.push(guard(sessions.put(stripUndefined(next))));
+    if (samplesChanged) ops.push(guard(settings.put({ key: ACCEL_OUTCOMES_KEY, value: samples })));
+    let saved = next;
+    if (next.mode === 'revision') {
+      // B1 : passages du jour (lignes déjà en base, plus celles de cette transition) et temps du jour
+      const minutes = parseDailyMinutes((await settings.get(DAILY_MINUTES_KEY))?.value);
+      if (minutes !== null) {
+        const used = passagesFromLog(await log.index('byDay').getAll(today), today);
+        saved = fitToToday(next, minutes - used, nowIso);
+      }
+    }
+    ops.push(guard(sessions.put(stripUndefined(saved))));
     await Promise.all([...ops, tx.done]);
+    return saved;
   } catch (err) {
     tx.done.catch(() => undefined);
     try {
@@ -751,10 +926,85 @@ export async function saveEvaluatedTransition(db: DB, next: TestSession, today: 
   }
 }
 
+/**
+ * v1.3 (corrections B2 et I4) : historiques qui servent de preuves pour la notion d'une carte, groupés par question.
+ *  - Cartes actuellement classées dans la notion, sauf la carte évaluée : leur historique individuel (après
+ *    Card.historyFrom), où qu'il ait été enregistré. Une carte reclassée compte pour sa notion actuelle seulement.
+ *  - Évaluations enregistrées sous cette notion (champ `unit`) d'une question qui n'y figure plus : carte supprimée
+ *    (seule ou avec sa collection), ou question remplacée d'une carte (y compris de la carte évaluée), chaque question
+ *    formant son propre groupe (ReviewLogEntry.questionFrom), même après plusieurs remplacements.
+ * Aucune évaluation n'est comptée deux fois. Les lignes anciennes sans notion connue ne sont pas utilisées.
+ */
+export async function notionHistories(
+  cards: { get(id: string): Promise<Card | undefined>; index(name: 'byPath'): { getAll(q: IDBKeyRange): Promise<Card[]> } },
+  log: { index(name: 'byCard' | 'byUnit'): { getAll(q: string): Promise<ReviewLogEntry[]> } },
+  card: Pick<Card, 'cardId' | 'pathKey'>,
+): Promise<{ cardId: string; entries: HistoryEntry[] }[]> {
+  const members = await cards.index('byPath').getAll(IDBKeyRange.only(card.pathKey));
+  const known = new Map<string, Card | null>(members.map((m) => [m.cardId, m]));
+  const groups: { cardId: string; entries: HistoryEntry[] }[] = [];
+  for (const m of members) {
+    if (m.cardId === card.cardId) continue;
+    groups.push({ cardId: m.cardId, entries: individualHistory(await log.index('byCard').getAll(m.cardId), m.historyFrom) });
+  }
+  const gone = new Map<string, HistoryEntry[]>();
+  for (const e of await log.index('byUnit').getAll(card.pathKey)) {
+    let c = known.get(e.cardId);
+    if (c === undefined) {
+      c = (await cards.get(e.cardId)) ?? null;
+      known.set(e.cardId, c);
+    }
+    if (c !== null && sameQuestion(e, c.historyFrom)) continue;
+    // Une question par groupe : chaque question remplacée garde ses propres preuves (lot B, questionFrom)
+    const k = `${e.cardId}|${e.questionFrom ?? 'origine'}`;
+    const list = gone.get(k);
+    if (list) list.push(e);
+    else gone.set(k, [e]);
+  }
+  for (const [cardId, entries] of gone) groups.push({ cardId, entries });
+  return groups;
+}
+
 /** Révision programmée (lot 2) : alias conservé de saveEvaluatedTransition. */
-export async function saveRevisionTransition(db: DB, next: TestSession, today: string, nowIso: string = new Date().toISOString()): Promise<void> {
+export async function saveRevisionTransition(db: DB, next: TestSession, today: string, nowIso: string = new Date().toISOString()): Promise<TestSession> {
   if (next.mode !== 'revision') throw new Error('Seule une révision programmée modifie les échéances par cette fonction.');
   return saveEvaluatedTransition(db, next, today, nowIso);
+}
+
+/**
+ * v1.3 (correction B1) : relit une séance avant de la reprendre et, s'il s'agit d'une révision en cours, l'ajuste au
+ * temps encore disponible aujourd'hui (séance de la 1.2.0, passage de minuit, temps modifié, séance interrompue).
+ * Écriture conditionnelle (révision attendue), seulement si la séance change. Renvoie la séance à afficher.
+ */
+export async function refitRevisionSession(db: DB, sessionId: string, today: string, nowIso: string = new Date().toISOString()): Promise<TestSession | undefined> {
+  const tx = db.transaction(['sessions', 'reviewLog', 'settings'], 'readwrite');
+  tx.done.catch(() => undefined);
+  try {
+    const sessions = tx.objectStore('sessions');
+    const stored = await sessions.get(sessionId);
+    if (!stored || stored.mode !== 'revision' || stored.status !== 'in_progress') {
+      await tx.done;
+      return stored;
+    }
+    const minutes = parseDailyMinutes((await tx.objectStore('settings').get(DAILY_MINUTES_KEY))?.value);
+    const used = passagesFromLog(await tx.objectStore('reviewLog').index('byDay').getAll(today), today);
+    const fitted = minutes === null ? stored : fitToToday(stored, minutes - used, nowIso);
+    if (fitted === stored) {
+      await tx.done;
+      return stored;
+    }
+    const saved = { ...fitted, revision: sessionRevision(stored) + 1 };
+    await Promise.all([sessions.put(stripUndefined(saved)), tx.done]);
+    return saved;
+  } catch (err) {
+    tx.done.catch(() => undefined);
+    try {
+      tx.abort();
+    } catch {
+      // transaction déjà terminée ou annulée
+    }
+    throw err;
+  }
 }
 
 /** Séance en cours, telle que présentée à l'utilisatrice avant confirmation de son remplacement */
@@ -822,7 +1072,8 @@ async function scopedMetasInTx(
 /**
  * Lance une séance de révision en REVALIDANT, dans la transaction qui la crée (v0.2.1, complété en v0.2.2) :
  *  - le périmètre, reconstruit depuis la base (classement actuel des cartes, cartes ajoutées ou retirées) ;
- *  - les états de mémorisation, l'historique du jour (quota), le réglage « nouvelles cartes par jour », la date ;
+ *  - les états de mémorisation, l'historique du jour (minutes déjà utilisées, v1.3), les réponses de test libre,
+ *    le temps de révision par jour, la date ;
  *  - les séances en cours : elles doivent être exactement celles dont l'utilisatrice a confirmé le remplacement
  *    (`confirmedReplace`, liste vide si elle n'en a vu aucune), sinon 'conflict'.
  * Résultats sans écriture : 'conflict', 'changed' (file différente de `expectedQueue`), 'empty'.
@@ -854,7 +1105,7 @@ export async function startReviewSession(
     }
 
     const scope = req.scope ?? { kind: 'node' as const, nodeId: req.nodeId };
-    const [inScope, stateList, dayLog, setting, studiedRec, rulesRec] = await Promise.all([
+    const [inScope, stateList, dayLog, minutesRec, studiedRec, rulesRec, libre] = await Promise.all([
       scope.kind === 'node'
         ? scopedMetasInTx(tx.objectStore('cards'), tx.objectStore('collections'), scope.nodeId)
         : scopedMetasInTx(tx.objectStore('cards'), tx.objectStore('collections'), ROOT_ID).then((all) =>
@@ -862,9 +1113,10 @@ export async function startReviewSession(
           ),
       tx.objectStore('reviewStates').getAll(),
       tx.objectStore('reviewLog').index('byDay').getAll(req.today),
-      tx.objectStore('settings').get(NEW_PER_DAY_KEY),
+      tx.objectStore('settings').get(DAILY_MINUTES_KEY),
       tx.objectStore('settings').get(STUDIED_KEY),
       tx.objectStore('settings').get(LABEL_RULES_KEY),
+      tx.objectStore('reviewLog').index('byMode').getAll('libre'),
     ]);
     const states = new Map(stateList.map((st) => [st.cardId, st]));
     // v1.1.0 : seules les cartes du programme étudié sont éligibles (relu dans la transaction, comme le reste)
@@ -875,9 +1127,10 @@ export async function startReviewSession(
       reviewed = (id: string) => states.has(id) || logged.has(id);
     }
     const scoped = studiedMetas(inScope, effectiveStudied(studiedRec?.value, inScope, reviewed, rules));
-    const rawPerDay = setting?.value;
-    const newPerDay = typeof rawPerDay === 'number' && Number.isFinite(rawPerDay) && rawPerDay >= 0 ? Math.floor(rawPerDay) : DEFAULT_NEW_PER_DAY;
-    const plan = planReview(scoped, states, req.today, newRemainingToday(introducedFromLog(dayLog, req.today), newPerDay));
+    // v1.3 : séance réglée sur le temps du jour (la question du temps est posée avant tout accès aux révisions)
+    const dailyMinutes = parseDailyMinutes(minutesRec?.value);
+    if (dailyMinutes === null) throw new Error("Le temps de révision par jour n'est pas encore choisi.");
+    const plan = planDay(scoped, states, req.today, dayContext(dailyMinutes, dayLog, libre, (id) => states.has(id), req.today));
 
     if (!sameQueue(plan.queue, req.expectedQueue)) {
       await tx.done;
@@ -891,7 +1144,7 @@ export async function startReviewSession(
       await tx.done;
       return { status: 'empty', plan };
     }
-    const session = createSession(
+    const created = createSession(
       scope,
       `Révision — ${req.scopeLabel}`,
       // v1.2 : chronomètre automatique, 1 minute par carte prévue (non bloquant, pause possible)
@@ -900,6 +1153,8 @@ export async function startReviewSession(
       now,
       'revision',
     );
+    // v1.3 : la séance reste dans le temps du jour (voir TestSession.fit et fitToToday)
+    const session: TestSession = { ...created, fit: plan.protect.length ? { protect: plan.protect } : {} };
     const { ops, abandoned } = await abandonRunningAndAdd(sessions, session, now);
     await Promise.all([...ops, tx.done]);
     return { status: 'started', session, abandoned };
@@ -930,11 +1185,20 @@ function mergeTarget(card: Card, parentId: string, level: LabelLevel, labels: Re
   return depth === 0 || nodeIdFor(segs.slice(0, depth)) === parentId;
 }
 
+/** Notion d'une ligne d'historique après une fusion de libellés (inchangée si la fusion ne la concerne pas). */
+function movedUnit(unit: string, rules: readonly LabelRule[]): string {
+  const c: { matiere: string; theme?: string; lecon?: string; notion?: string } = { matiere: '' };
+  for (const seg of segmentsOfNodeId(unit)) c[seg.kind] = seg.label;
+  const moved = applyLabelRules(c, rules);
+  return moved === c ? unit : pathKeyOf(moved);
+}
+
 /**
  * Fusionne, sous le niveau `parentId`, les libellés `from` (type `level`) en `to`, en UNE transaction :
  *  - revalidation : nombre de cartes par libellé identique à l'aperçu (`expectedCounts`), sinon 'changed' sans écriture ;
  *  - chaque carte concernée change de classement (chemin et empreinte recalculés) ; identifiant, collection,
- *    provenance, état de mémorisation et historique inchangés ;
+ *    provenance, état de mémorisation et historique inchangés, sauf la notion des lignes d'historique (champ `unit`,
+ *    v1.3), qui suit la fusion, y compris pour les cartes supprimées ;
  *  - la fusion est mémorisée (règles appliquées aux importations suivantes).
  * Jamais déclenchée automatiquement : seulement sur confirmation explicite de l'utilisatrice.
  */
@@ -949,7 +1213,7 @@ export async function mergeLabels(
   if (from.length === 0 || from.every((f) => f === to)) throw new Error('Aucun libellé à remplacer.');
   if (req.level === 'matiere' ? req.parentId !== ROOT_ID : req.parentId === ROOT_ID) throw new Error('Niveau parent incohérent.');
   const labels = new Set(from);
-  const tx = db.transaction(['cards', 'settings'], 'readwrite');
+  const tx = db.transaction(['cards', 'settings', 'reviewLog'], 'readwrite');
   try {
     const cards = tx.objectStore('cards');
     let candidates: Card[];
@@ -988,6 +1252,14 @@ export async function mergeLabels(
       const { contentHash: _h, pathKey: _p, ...rest } = moved;
       ops.push(guard(cards.put({ ...rest, pathKey: pathKeyOf(moved), contentHash: computeContentHash(moved), updatedAt: now, editedAt: now })));
       updated++;
+    }
+    // v1.3 (I4) : les évaluations enregistrées sous un libellé fusionné suivent la fusion (champ `unit` seulement),
+    // y compris celles des cartes supprimées : la notion fusionnée garde toutes ses preuves
+    const logStore = tx.objectStore('reviewLog');
+    const range = req.parentId === ROOT_ID ? undefined : IDBKeyRange.bound(scopeKeyBounds(req.parentId).lower, scopeKeyBounds(req.parentId).upper);
+    for (const e of await logStore.index('byUnit').getAll(range)) {
+      const unit = movedUnit(e.unit!, single);
+      if (unit !== e.unit) ops.push(guard(logStore.put({ ...e, unit })));
     }
     await Promise.all([...ops, tx.done]);
     return { status: 'merged', updated, rules };

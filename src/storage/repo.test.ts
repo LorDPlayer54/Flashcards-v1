@@ -72,7 +72,7 @@ describe('import et persistance', () => {
     const [before] = await repo.getCardsOfCollection(db, out.collectionId);
     const v2 = buildCards([['X1', 'Q', 'R2']], { externalId: 0, question: 1, reponse: 2 }, { matiere: 'M' }).drafts;
     const res = await repo.commitImport(db, { kind: 'existing', collectionId: out.collectionId }, 'v2.csv', v2, 't2');
-    expect(res.plan.toUpdate[0]!.majorChange).toBe(true);
+    expect(res.plan.toUpdate[0]!.change).toBe('reworded'); // réponse modifiée sous la même question (lot B)
     const [after] = await repo.getCardsOfCollection(db, out.collectionId);
     expect(after!.cardId).toBe(before!.cardId);
     expect(after!.createdAt).toBe('t1');

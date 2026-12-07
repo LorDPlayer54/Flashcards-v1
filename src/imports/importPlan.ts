@@ -2,12 +2,13 @@
 // L'unicité repose sur (collectionId, externalId). Rien n'est supprimé par une réimportation.
 import type { Card } from '../domain/types';
 import type { CardDraft } from './buildCards';
+import { classifyChange, type ChangeKind } from './changeKind';
 
 export interface PlannedUpdate {
   existing: Card;
   draft: CardDraft;
-  /** Vrai si la question ou la réponse a changé (avertissement spécifique) */
-  majorChange: boolean;
+  /** v1.3 (lot B) : classement automatique de la modification (voir changeKind.ts) */
+  change: ChangeKind;
 }
 
 export interface ImportPlan {
@@ -50,7 +51,7 @@ export function planImport(drafts: CardDraft[], existingInCollection: Card[]): I
         plan.toUpdate.push({
           existing: ex,
           draft: d,
-          majorChange: ex.rawQuestion !== d.rawQuestion || ex.reponse !== d.reponse,
+          change: classifyChange(ex, d),
         });
     } else {
       // Sans identifiant : reconnaissance uniquement si le contenu est strictement identique

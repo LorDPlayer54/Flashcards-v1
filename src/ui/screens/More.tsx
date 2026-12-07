@@ -1,16 +1,21 @@
-// Plus (refonte V2) : rubriques et sous-écrans. Paramètres et données : quota, affichage, tests libres, imports,
+// Plus (refonte V2) : rubriques et sous-écrans. Paramètres et données : temps de révision (v1.3), affichage, tests libres, imports,
 // collections, sauvegarde, application et stockage local. Aucune nouvelle donnée n'est enregistrée.
 import { useEffect, useState, type ReactNode } from 'react';
 import { APP_VERSION } from '../../appVersion';
 import { checkForUpdate, promptInstall, usePwa } from '../../pwa/register';
-import { buildBackup, customBackupName, DEFAULT_BACKUP_BASE, downloadJson, shareJson } from '../../backup/export';
-import { getNewPerDay, getSetting, LAST_BACKUP_KEY, setNewPerDay, setSetting } from '../../storage/repo';
+import { backupDateLabel } from '../../backup/export';
+import { BACKUP_FILE_NAME, browserSaveEnv, finishSave, forgetBackupLocation, lastBackupOf, rememberedBackupFile, startSave, type Prepared, type SaveOutcome } from '../../backup/saveBackup';
+import { setSetting } from '../../storage/repo';
+import { formatMinutes } from '../../review/dailyTime';
+import { DailyTimePicker } from './DailyTime';
 import { CORRECTION_PREF_KEY, loadCorrectionPref } from '../../settings/preferences';
 import type { CorrectionMode } from '../../domain/types';
 import { useApp } from '../AppContext';
 import { CollectionsManager } from '../components/CollectionsManager';
 import { errorMessage, Icon, plural, Segmented, Switch, TopBar } from '../components/common';
 import { href, type Route } from '../router';
+import type { MarkKey } from '../../theme/art/types';
+import { Mark } from '../../theme/SeasonArt';
 
 interface StorageInfo {
   usage?: number;
@@ -18,8 +23,9 @@ interface StorageInfo {
   persisted?: boolean;
 }
 
-type Page = 'home' | 'quota' | 'appearance' | 'testing' | 'import' | 'backup' | 'app';
-const PAGES: Page[] = ['home', 'quota', 'appearance', 'testing', 'import', 'backup', 'app'];
+// v1.3 : la page « quota » (nouvelles cartes par jour) devient « time » (temps de révision par jour)
+type Page = 'home' | 'time' | 'appearance' | 'testing' | 'import' | 'collections' | 'backup' | 'app';
+const PAGES: Page[] = ['home', 'time', 'appearance', 'testing', 'import', 'collections', 'backup', 'app'];
 const CORRECTION_LABELS: Record<CorrectionMode, string> = { immediate: 'Immédiate', end: 'À la fin' };
 const THEME_LABELS = { system: 'Auto', light: 'Clair', dark: 'Sombre' } as const;
 
@@ -28,12 +34,16 @@ const mb = (n?: number) =>
 
 type IconName = Parameters<typeof Icon>[0]['name'];
 
-function SettingRow({ title, sub, icon, value, to }: { title: string; sub: string; icon: IconName; value?: string; to: string }) {
+/** Lot E : marques saisonnières des sous-pages (maquettes : Affichage macaron, Tests libres sucre d'orge…) */
+const SUB_ART: Partial<Record<string, MarkKey[]>> = { time: ['cookie'], appearance: ['macaron'], testing: ['cane'], import: ['biscuit'], collections: ['cane'], backup: ['choc'] };
+
+function SettingRow({ title, sub, icon, value, to, mark }: { title: string; sub: string; icon: IconName; value?: string; to: string; mark?: MarkKey }) {
   return (
     <li>
       <a className="setting-row" href={to}>
         <span className="setting-icon">
           <Icon name={icon} />
+          {mark && <Mark name={mark} className="menu-mark" />}
         </span>
         <span className="setting-txt">
           <span className="setting-title">{title}</span>
@@ -58,7 +68,7 @@ function Group({ title, children }: { title: string; children: ReactNode }) {
 }
 
 export function More({ route }: { route: Route }) {
-  const { db, metas, collections, appearance, setAppearance } = useApp();
+  const { db, metas, collections, appearance, setAppearance, dailyMinutes, setDailyMinutes } = useApp();
   const requested = route.query.get('p') as Page | null;
   const page: Page = requested && PAGES.includes(requested) ? requested : 'home';
   const pwa = usePwa();
@@ -69,35 +79,29 @@ export function More({ route }: { route: Route }) {
   const [storage, setStorage] = useState<StorageInfo>({});
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
-  const [quota, setQuota] = useState<number | null>(null);
-  const [quotaInput, setQuotaInput] = useState('');
-  const [quotaStatus, setQuotaStatus] = useState<string | null>(null);
-  const [lastBackupAt, setLastBackupAt] = useState<string | null>(null);
-  const [backupBase, setBackupBase] = useState(DEFAULT_BACKUP_BASE);
-  const [backupDate, setBackupDate] = useState(true);
+  const [timeStatus, setTimeStatus] = useState<string | null>(null);
+  const [lastBackup, setLastBackup] = useState<{ at: string; confirmed: boolean } | null>(null);
+  // v1.3 (lot C) : sauvegarde en attente d'une confirmation (contenu réduit) ou d'un nouveau toucher (iPhone)
+  const [pending, setPending] = useState<{ kind: 'confirm' | 'tap'; prepared: Prepared } | null>(null);
+  /** Chrome : fichier de sauvegarde déjà choisi sur cet appareil (« Changer l'emplacement ») */
+  const [savedFile, setSavedFile] = useState<string | null>(null);
   const [recentAll, setRecentAll] = useState(false);
   const [selecting, setSelecting] = useState(false);
-  const [now, setNow] = useState(() => new Date());
 
   // Message propre à chaque sous-écran
   useEffect(() => {
     setMessage(null);
-    setQuotaStatus(null);
-    setNow(new Date());
+    setTimeStatus(null);
+    setPending(null);
   }, [page]);
 
   useEffect(() => {
     loadCorrectionPref(db)
       .then(setCorrectionPref)
       .catch((e: unknown) => setCorrectionError(`Lecture de la préférence impossible : ${errorMessage(e)}`));
-    getNewPerDay(db)
-      .then((n) => {
-        setQuota(n);
-        setQuotaInput(String(n));
-      })
-      .catch((e: unknown) => setMessage(`Lecture du réglage impossible : ${errorMessage(e)}`));
-    getSetting<string | null>(db, LAST_BACKUP_KEY, null)
-      .then(setLastBackupAt)
+    void rememberedBackupFile(db).then(setSavedFile);
+    lastBackupOf(db)
+      .then(setLastBackup)
       .catch(() => undefined);
   }, [db]);
 
@@ -139,19 +143,13 @@ export function More({ route }: { route: Route }) {
     }
   };
 
-  /** Quota : enregistré à chaque changement valide (boutons, suggestions, saisie libre) */
-  const saveQuota = async (n: number) => {
-    setQuotaInput(String(n));
-    if (!Number.isInteger(n) || n < 0 || n > 999) {
-      setQuotaStatus('Saisissez un nombre entier entre 0 et 999.');
-      return;
-    }
+  /** v1.3 : temps de révision par jour, enregistré dès qu'il est choisi */
+  const saveTime = async (n: number) => {
     try {
-      await setNewPerDay(db, n);
-      setQuota(n);
-      setQuotaStatus(`Enregistré : ${plural(n, 'nouvelle carte', 'nouvelles cartes')} par jour au maximum, toutes matières confondues.`);
+      await setDailyMinutes(n);
+      setTimeStatus(`Enregistré : ${formatMinutes(n)} de révision par jour.`);
     } catch (e) {
-      setQuotaStatus(`Réglage non enregistré : ${errorMessage(e)}`);
+      setTimeStatus(`Réglage non enregistré : ${errorMessage(e)}`);
     }
   };
 
@@ -162,30 +160,56 @@ export function More({ route }: { route: Route }) {
     .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))
     .flatMap((c) => [...c.sourceFiles].reverse().map((f, i) => ({ key: `${c.collectionId}:${i}`, file: f, collection: c.name })));
 
-  const canShare = typeof navigator !== 'undefined' && typeof navigator.share === 'function';
-  const fileName = customBackupName(backupBase, backupDate, now);
+  /** v1.3 (lot C) : résultat d'une sauvegarde, annoncé sans jamais présenter comme réussi un enregistrement non confirmé */
+  const showOutcome = (r: SaveOutcome) => {
+    setPending(
+      r.status === 'confirm' || r.status === 'tap' ? { kind: r.status, prepared: r.prepared } : null,
+    );
+    if (r.status === 'saved') void rememberedBackupFile(db).then(setSavedFile);
+    // Version 1.3.0 : un résultat en une ligne, sans explication technique
+    switch (r.status) {
+      case 'saved':
+        setLastBackup({ at: r.at, confirmed: true });
+        setMessage(`Sauvegarde enregistrée le ${backupDateLabel(r.at)}.`);
+        break;
+      case 'downloaded':
+        setLastBackup({ at: r.at, confirmed: false });
+        setMessage('Sauvegarde téléchargée.');
+        break;
+      case 'unconfirmed':
+        setLastBackup({ at: r.at, confirmed: false });
+        setMessage('Sauvegarde transmise.');
+        break;
+      case 'cancelled':
+        setMessage('Sauvegarde annulée.');
+        break;
+      case 'confirm':
+        setMessage(null);
+        break;
+      case 'tap':
+        setMessage('Touchez « Enregistrer la sauvegarde » pour choisir son emplacement.');
+        break;
+      case 'failed':
+        setMessage('Sauvegarde impossible. Vos données ne sont pas modifiées ; réessayez.');
+        break;
+    }
+  };
 
-  /** Export par téléchargement ou par la feuille de partage du téléphone (« Enregistrer dans Fichiers »…) */
-  const doExport = async (how: 'download' | 'share') => {
+  const doSave = async () => {
     setBusy(true);
+    setMessage(null);
     try {
-      const backup = await buildBackup(db);
-      const name = customBackupName(backupBase, backupDate, new Date());
-      if (how === 'share') {
-        if (!(await shareJson(backup, name))) downloadJson(backup, name);
-      } else downloadJson(backup, name);
-      await setSetting(db, LAST_BACKUP_KEY, backup.exportedAt).catch(() => undefined);
-      setLastBackupAt(backup.exportedAt);
-      setMessage(
-        `Sauvegarde « ${name} » créée : ${plural(backup.counts.cards, 'carte', 'cartes')}, ${plural(backup.counts.sessions, 'séance', 'séances')}, ${plural(backup.counts.reviewLog, "ligne d'historique", "lignes d'historique")}.`,
-      );
-    } catch (e) {
-      // Partage annulé par l'utilisatrice : pas une erreur
-      if ((e as { name?: string } | null)?.name === 'AbortError') setMessage('Partage annulé : aucune sauvegarde envoyée.');
-      else setMessage(`Échec de l'export (aucune donnée modifiée) : ${errorMessage(e)}. Vous pouvez réessayer.`);
+      showOutcome(pending ? await finishSave(db, browserSaveEnv(), pending.prepared) : await startSave(db, browserSaveEnv()));
     } finally {
       setBusy(false);
     }
+  };
+  /** Chrome : la prochaine sauvegarde redemande l'emplacement */
+  const changeLocation = async () => {
+    await forgetBackupLocation(db).catch(() => undefined);
+    setSavedFile(null);
+    setPending(null);
+    await doSave();
   };
 
   const askPersist = async () => {
@@ -211,54 +235,24 @@ export function More({ route }: { route: Route }) {
       {message}
     </p>
   );
-  const sub = (title: string, lead: string, body: ReactNode) => (
+  const sub = (title: string, lead: string, body: ReactNode, eyebrow?: string, showNotice = true) => (
     <div className={`page more-sub${selecting ? ' with-action-bar' : ''}`}>
-      <TopBar title={title} back={href('more')} backLabel="Plus" lead={lead} />
-      {notice}
+      <TopBar title={title} back={href('more')} backLabel="Plus" lead={lead} eyebrow={eyebrow} art={SUB_ART[page]} />
+      {showNotice && notice}
       {body}
     </div>
   );
 
-  if (page === 'quota') {
-    const step = (d: number) => void saveQuota(Math.max(0, Math.min(999, (quota ?? 0) + d)));
+  if (page === 'time') {
     return sub(
-      'Nouvelles cartes',
-      'Définissez la quantité de nouvelles cartes proposées chaque jour dans les révisions programmées.',
+      'Temps de révision',
+      'Choisissez combien de temps vous voulez réviser chaque jour.',
       <section className="panel">
-        <h2 className="panel-title">Nouvelles cartes par jour</h2>
-        <div className="quota-row">
-          <button type="button" className="quota-step" aria-label="Diminuer le quota" disabled={quota === null || quota <= 0} onClick={() => step(-1)}>
-            −
-          </button>
-          <div className="quota-control">
-            <label htmlFor="new-per-day">Saisir librement un nombre</label>
-            <input
-              id="new-per-day"
-              className="input"
-              type="number"
-              inputMode="numeric"
-              min={0}
-              max={999}
-              value={quotaInput}
-              aria-invalid={quota !== null && quotaInput !== String(quota)}
-              onChange={(e) => setQuotaInput(e.target.value)}
-              onBlur={() => quotaInput.trim() !== String(quota) && void saveQuota(Number(quotaInput.trim() === '' ? NaN : quotaInput))}
-              onKeyDown={(e) => e.key === 'Enter' && (e.currentTarget as HTMLInputElement).blur()}
-            />
-          </div>
-          <button type="button" className="quota-step" aria-label="Augmenter le quota" disabled={quota === null || quota >= 999} onClick={() => step(1)}>
-            +
-          </button>
-        </div>
-        <div className="quickset" role="group" aria-label="Suggestions de quota">
-          {[5, 10, 20, 30].map((n) => (
-            <button key={n} type="button" aria-pressed={quota === n} onClick={() => void saveQuota(n)}>
-              {n}
-            </button>
-          ))}
-        </div>
+        <h2 className="panel-title">Temps de révision par jour</h2>
+        <DailyTimePicker value={dailyMinutes} onChoose={(n) => void saveTime(n)} />
         <p className="help" role="status">
-          {quotaStatus ?? 'Entre 0 et 999. Même limite pour la révision du jour et la révision personnalisée, toutes matières confondues.'}
+          {timeStatus ??
+            "Chaque jour, l'application vous propose de quoi remplir ce temps, en une ou plusieurs séances : révision du jour et révision personnalisée comptent ensemble. Les tests libres n'entrent pas dans ce temps."}
         </p>
       </section>,
     );
@@ -320,8 +314,9 @@ export function More({ route }: { route: Route }) {
   if (page === 'testing') {
     return sub(
       'Tests libres',
-      'Choisissez la correction proposée à la création d’un test.',
-      <section className="panel">
+      'Choisissez quand les corrections apparaissent dans un nouveau test.',
+      // Lot D : réglage présenté à plat, comme la maquette Réglages V3 (switch)
+      <section className="setting-flat">
         <div className="setting-line">
           <div>
             <b>Corriger après chaque question</b>
@@ -331,7 +326,7 @@ export function More({ route }: { route: Route }) {
             <Switch label="Corriger après chaque question" checked={correctionPref === 'immediate'} disabled={correctionSaving} onChange={(on) => void saveCorrectionPref(on ? 'immediate' : 'end')} />
           )}
         </div>
-        <p className="help">Vous pourrez changer ce choix avant de commencer un test. Cette préférence n'affecte pas les révisions programmées.</p>
+        <p className="help">Vous pourrez changer ce choix avant de commencer un test.</p>
         {correctionError && (
           <p className="notice error" role="alert">
             {correctionError}
@@ -344,16 +339,16 @@ export function More({ route }: { route: Route }) {
   if (page === 'import') {
     const shown = recentAll ? recentFiles : recentFiles.slice(0, 3);
     return sub(
-      'Importer des CSV',
+      'Importer un CSV',
       'Ajoutez des cartes à votre bibliothèque.',
       <>
         <a className="compact-picker" href={href('import')}>
-          <span className="setting-icon">
-            <Icon name="import" />
+          <span className="csv-mark large" aria-hidden="true">
+            CSV
           </span>
           <span className="setting-txt">
             <span className="setting-title">Fichiers CSV</span>
-            <span className="setting-sub">Choisir un ou plusieurs fichiers, vérifier les colonnes puis importer</span>
+            <span className="setting-sub">Choisir les fichiers à importer</span>
           </span>
           <span className="picker-button">Choisir</span>
         </a>
@@ -384,76 +379,104 @@ export function More({ route }: { route: Route }) {
             </ul>
           )}
         </section>
+      </>,
+      'Gestion des cartes',
+    );
+  }
+
+  if (page === 'collections') {
+    return sub(
+      'Collections',
+      'Vos cartes regroupées par fichier importé.',
+      <>
+        <a className="compact-picker" href={href('more', { p: 'import' })}>
+          <span className="csv-mark large" aria-hidden="true">
+            CSV
+          </span>
+          <span className="setting-txt">
+            <span className="setting-title">Importer un CSV</span>
+            <span className="setting-sub">Ajouter des cartes à la bibliothèque</span>
+          </span>
+          <span className="picker-button">Importer</span>
+        </a>
         <CollectionsManager collections={collections} onSelecting={setSelecting} />
       </>,
+      'Gestion des cartes',
     );
   }
 
   if (page === 'backup') {
+    const reduced = pending?.kind === 'confirm' ? pending.prepared : null;
+    // Lot D : état et bouton réunis en tête, message de résultat juste dessous, explication ensuite
     return sub(
-      'Télécharger une sauvegarde',
-      'Conservez une copie de votre bibliothèque, de votre progression et de vos réglages.',
+      'Sauvegarder mes données',
+      'Une copie de votre bibliothèque, de votre progression et de vos réglages.',
       <>
-        <section className="panel">
-          <h2 className="panel-title">Sauvegarde complète</h2>
-          <p className="panel-copy">
-            Fichier JSON : bibliothèque, collections, tests, états de mémorisation, historique des révisions et réglages. Conservez-le hors du téléphone
-            (ordinateur, cloud, e-mail) ; il se restaure sur un autre navigateur ou téléphone.
-          </p>
-          <p className="entry">
-            <span>Dernière sauvegarde</span>
-            <b>{lastBackupAt ? new Date(lastBackupAt).toLocaleString('fr-FR') : 'Aucune sur cet appareil'}</b>
-          </p>
-        </section>
-        <section className="panel">
-          <h2 className="panel-title">Nom du fichier</h2>
-          <label className="sr-only" htmlFor="backup-name">
-            Nom du fichier de sauvegarde
-          </label>
-          <div className="name-field">
-            <input
-              id="backup-name"
-              className="input"
-              type="text"
-              autoComplete="off"
-              spellCheck={false}
-              value={backupBase}
-              onChange={(e) => setBackupBase(e.target.value)}
-            />
-            <span className="name-ext" aria-hidden="true">
-              .json
+        <section className="backup-card" aria-labelledby="backup-state">
+          <div className="backup-state">
+            <span className={`backup-mark${lastBackup ? ' ok' : ''}`} aria-hidden="true">
+              <Icon name="protect" />
             </span>
-          </div>
-          <div className="setting-line">
             <div>
-              <b>Ajouter la date</b>
-              <small>Date et heure de la sauvegarde à la fin du nom</small>
+              <p className="backup-label" id="backup-state">
+                Dernière sauvegarde
+              </p>
+              <p className="backup-date">{lastBackup ? backupDateLabel(lastBackup.at) : 'Aucune sur cet appareil'}</p>
             </div>
-            <Switch label="Ajouter la date au nom du fichier" checked={backupDate} onChange={setBackupDate} />
           </div>
-          <p className="help">
-            Fichier : <strong className="break">{fileName}</strong>
-            {backupBase !== DEFAULT_BACKUP_BASE && (
-              <>
-                {' · '}
-                <button type="button" className="text-button inline" onClick={() => setBackupBase(DEFAULT_BACKUP_BASE)}>
-                  Nom proposé
-                </button>
-              </>
-            )}
-          </p>
+          {reduced ? (
+            <div className="backup-confirm" role="alertdialog" aria-labelledby="reduced-title" aria-describedby="reduced-text">
+              <h2 id="reduced-title">{'Remplacer la sauvegarde précédente\u00a0?'}</h2>
+              <p id="reduced-text">
+                La nouvelle sauvegarde contient {plural(reduced.backup.counts.cards, 'carte', 'cartes')} et{' '}
+                {plural(reduced.backup.counts.reviewLog, "ligne d'historique", "lignes d'historique")}. La précédente
+                {reduced.previous?.at ? ` (${backupDateLabel(reduced.previous.at)})` : ''} en contenait {reduced.previous?.cards ?? 0} et{' '}
+                {reduced.previous?.reviewLog ?? 0}. Si des données ont disparu de cet appareil, annulez : la sauvegarde précédente reste intacte.
+              </p>
+              <button type="button" className="btn primary block" disabled={busy} onClick={() => void doSave()}>
+                Remplacer la sauvegarde
+              </button>
+              <button
+                type="button"
+                className="btn secondary block"
+                disabled={busy}
+                onClick={() => {
+                  setPending(null);
+                  setMessage('Sauvegarde précédente conservée : rien n\'a été enregistré.');
+                }}
+              >
+                Annuler
+              </button>
+            </div>
+          ) : (
+            <>
+              <button type="button" className="btn primary block backup-button" disabled={busy || metas.length === 0} onClick={() => void doSave()}>
+                {busy ? 'Sauvegarde en cours…' : pending?.kind === 'tap' ? 'Enregistrer la sauvegarde' : 'Sauvegarder mes données'}
+              </button>
+              {savedFile && !pending && (
+                <p className="backup-place">
+                  <button type="button" className="text-button" disabled={busy || metas.length === 0} onClick={() => void changeLocation()}>
+                    Changer l'emplacement
+                  </button>
+                </p>
+              )}
+            </>
+          )}
+          {message && (
+            <p className="backup-result" role="status">
+              {message}
+            </p>
+          )}
+          {metas.length === 0 && <p className="help">La bibliothèque est vide : rien à sauvegarder pour l'instant.</p>}
         </section>
-        <button type="button" className="btn primary block" disabled={busy || metas.length === 0} onClick={() => void doExport('download')}>
-          Télécharger ma sauvegarde
-          <Icon name="download" />
-        </button>
-        {canShare && (
-          <button type="button" className="btn secondary block" disabled={busy || metas.length === 0} onClick={() => void doExport('share')}>
-            Partager / enregistrer dans Fichiers
-          </button>
-        )}
-        {metas.length === 0 && <p className="help">La bibliothèque est vide : rien à sauvegarder pour l'instant.</p>}
+        <p className="help backup-about">
+          Un seul fichier, « {BACKUP_FILE_NAME} », remplacé à chaque sauvegarde : cartes et collections, progression de chaque carte, historique des
+          révisions, tests, programme étudié et réglages. Conservez-le de préférence hors du téléphone (ordinateur, cloud) ; il se restaure sur un autre
+          navigateur ou appareil.
+        </p>
       </>,
+      undefined,
+      false,
     );
   }
 
@@ -531,7 +554,7 @@ export function More({ route }: { route: Route }) {
 
   return (
     <div className="page more-home">
-      <TopBar title="Plus" eyebrow="Flashcard" lead="Vos outils, vos préférences et vos données, au même endroit." />
+      <TopBar title="Plus" eyebrow="Flashcard" lead="Vos outils, vos préférences et vos données, au même endroit." art={['ginger']} artBesideTitle />
       {notice}
       <div className="safeguard">
         <span className="setting-icon">
@@ -541,23 +564,30 @@ export function More({ route }: { route: Route }) {
           <strong>Vos données restent sur cet appareil</strong>
           <small>
             Une sauvegarde permet de les transférer ou de les conserver.
-            {lastBackupAt ? ` Dernière : ${new Date(lastBackupAt).toLocaleDateString('fr-FR')}.` : ''}
+            {lastBackup ? ` Dernière : ${new Date(lastBackup.at).toLocaleDateString('fr-FR')}.` : ''}
           </small>
         </span>
       </div>
       <Group title="Votre apprentissage">
-        <SettingRow title="Mon programme étudié" sub="Gérer les notions déjà vues en cours" icon="book" to={href('program')} />
-        <SettingRow title="Nouvelles cartes par jour" sub="Définir la limite des nouvelles cartes" icon="layers" value={quota === null ? undefined : String(quota)} to={href('more', { p: 'quota' })} />
+        <SettingRow title="Mon programme étudié" mark="cookie" sub="Gérer les notions déjà vues en cours" icon="book" to={href('program')} />
+        <SettingRow
+          title="Temps de révision par jour" mark="choc"
+          sub="Durée de vos révisions quotidiennes"
+          icon="layers"
+          value={dailyMinutes === null ? undefined : formatMinutes(dailyMinutes)}
+          to={href('more', { p: 'time' })}
+        />
       </Group>
-      <Group title="Bibliothèque et contenus">
-        <SettingRow title="Importer des CSV" sub="Ajouter des cartes, imports récents et collections" icon="import" to={href('more', { p: 'import' })} />
-        <SettingRow title="Ajouter une carte" sub="Créer une carte manuellement" icon="edit" to={href('card/new')} />
-        <SettingRow title="Gérer les libellés" sub="Renommer ou fusionner des libellés" icon="merge" to={href('labels')} />
+      <Group title="Gestion des cartes">
+        <SettingRow title="Importer un CSV" mark="biscuit" sub="Ajouter des cartes depuis un ou plusieurs fichiers" icon="import" to={href('more', { p: 'import' })} />
+        <SettingRow title="Créer ou modifier des cartes" mark="choc" sub="Nouvelle carte, recherche et modification" icon="edit" to={href('cards')} />
+        <SettingRow title="Collections" mark="cookie" sub="Voir et supprimer des cartes ou des collections" icon="library" to={href('more', { p: 'collections' })} />
+        <SettingRow title="Gérer les libellés" mark="cane" sub="Renommer ou fusionner des libellés" icon="merge" to={href('labels')} />
       </Group>
       <Group title="Préférences">
-        <SettingRow title="Affichage" sub="Thème et taille du texte" icon="palette" value={THEME_LABELS[appearance.theme]} to={href('more', { p: 'appearance' })} />
+        <SettingRow title="Affichage" mark="macaron" sub="Thème et taille du texte" icon="palette" value={THEME_LABELS[appearance.theme]} to={href('more', { p: 'appearance' })} />
         <SettingRow
-          title="Tests libres"
+          title="Tests libres" mark="ginger"
           sub="Correction proposée par défaut"
           icon="sliders"
           value={correctionPref ? CORRECTION_LABELS[correctionPref] : undefined}
@@ -565,14 +595,14 @@ export function More({ route }: { route: Route }) {
         />
       </Group>
       <Group title="Mes données">
-        <SettingRow title="Télécharger une sauvegarde" sub="Conserver une copie de vos données" icon="download" to={href('more', { p: 'backup' })} />
-        <SettingRow title="Restaurer une sauvegarde" sub="Remplacer les données après vérification" icon="restore" to={href('restore')} />
+        <SettingRow title="Sauvegarder mes données" mark="choc" sub="Un seul fichier, remplacé à chaque sauvegarde" icon="download" to={href('more', { p: 'backup' })} />
+        <SettingRow title="Restaurer une sauvegarde" mark="biscuit" sub="Remplacer les données après vérification" icon="restore" to={href('restore')} />
       </Group>
       <Group title="Aide">
-        <SettingRow title="Guide" sub="Dix articles pour tout comprendre" icon="book" to={href('guide')} />
+        <SettingRow title="Guide" mark="truffle" sub="Dix articles pour tout comprendre" icon="book" to={href('guide')} />
       </Group>
       <Group title="À propos">
-        <SettingRow title="Application" sub="Installation, hors ligne, mises à jour et stockage" icon="app" to={href('more', { p: 'app' })} />
+        <SettingRow title="Application" mark="marshmallow" sub="Installation, hors ligne, mises à jour et stockage" icon="app" to={href('more', { p: 'app' })} />
       </Group>
       <p className="muted small center">Les informations et réglages sont conservés localement dans l'application.</p>
     </div>

@@ -10,9 +10,11 @@ import {
   type TargetField,
 } from '../../imports/columnMapping';
 import { parseCsvBytes, type ParsedCsv } from '../../imports/csvParse';
+import { baseName, planBatch, runBatch, type BatchEntry, type BatchResult } from '../../imports/batchImport';
 import {
   analyseFile,
   analysisKey,
+  defaultTarget,
   draftsForConfirm,
   ImportCommitError,
   LatestOnly,
@@ -22,10 +24,9 @@ import {
 } from '../../imports/importFlow';
 import { commitImport, getCardsOfCollection, getLabelRules, type ImportOutcome } from '../../storage/repo';
 import { useApp } from '../AppContext';
-import { ErrorNotice, errorMessage, formatLabel, plural, TopBar } from '../components/common';
+import { ErrorNotice, errorMessage, formatLabel, plural, num, TopBar, useBackTo, Disclosure } from '../components/common';
 import { RichText } from '../components/RichText';
 import { href } from '../router';
-import { useReviewData } from '../useReview';
 
 interface QueuedFile {
   name: string;
@@ -33,13 +34,10 @@ interface QueuedFile {
   readError?: string;
 }
 
-type Step = 'pick' | 'configure' | 'preview' | 'importing' | 'done';
-
-function baseName(fileName: string): string {
-  return fileName.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' ').trim();
-}
+type Step = 'pick' | 'configure' | 'preview' | 'importing' | 'done' | 'batch' | 'batch-importing' | 'batch-done';
 
 export function Import() {
+  const nav = useBackTo(href('more', { p: 'import' }), 'Plus');
   const { db, collections, reload } = useApp();
   const [queue, setQueue] = useState<QueuedFile[]>([]);
   const [current, setCurrent] = useState(0);
@@ -60,9 +58,6 @@ export function Import() {
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [analysing, setAnalysing] = useState(false);
   const gate = useRef(new LatestOnly());
-  /** Lot 2 (§3.4) : cartes modifiées dont l'utilisatrice choisit de réinitialiser la mémorisation (carte par carte) */
-  const [resetIds, setResetIds] = useState<Set<string>>(new Set());
-  const review = useReviewData();
   const [outcome, setOutcome] = useState<ImportOutcome | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [refreshError, setRefreshError] = useState<string | null>(null);
@@ -70,6 +65,16 @@ export function Import() {
   const [showAllIssues, setShowAllIssues] = useState(false);
   /** Choix explicite : importer les QCM non analysables comme questions ouvertes (désactivé par défaut) */
   const [ambiguousAsOpen, setAmbiguousAsOpen] = useState(false);
+
+  // Retours d'essai du 7 décembre 2026 : plusieurs fichiers validés en une fois
+  const [picked, setPicked] = useState<QueuedFile[]>([]);
+  const [batch, setBatch] = useState<BatchEntry[] | null>(null);
+  const [batchError, setBatchError] = useState<string | null>(null);
+  const [selected, setSelected] = useState<Set<number>>(new Set());
+  const [progress, setProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
+  const [batchResults, setBatchResults] = useState<BatchResult<ImportOutcome>[]>([]);
+  /** Écran de l'import groupé auquel revient le parcours fichier par fichier */
+  const [returnStep, setReturnStep] = useState<Step | null>(null);
 
   const file = queue[current];
 
@@ -89,6 +94,63 @@ export function Import() {
     if (!f) return;
     setNewName(baseName(f.name));
     setMapping(f.parsed ? autoDetectMapping(f.parsed.headers) : {});
+    // Fichier déjà importé : la mise à jour de sa collection est proposée (aucune carte n'est jamais supprimée)
+    const t = defaultTarget(f.name, collections, baseName(f.name));
+    if (t.targetKind === 'existing') {
+      setTargetKind('existing');
+      setExistingId(t.existingId);
+    }
+  };
+
+  const analyseBatch = async (list: QueuedFile[]) => {
+    setBatch(null);
+    setBatchError(null);
+    try {
+      const rules = await getLabelRules(db).catch(() => []);
+      const entries = await planBatch(list, collections, (id) => getCardsOfCollection(db, id), rules);
+      setBatch(entries);
+      setSelected(new Set(entries.filter((e) => e.status === 'ready').map((e) => e.index)));
+    } catch (e) {
+      setBatchError(`Analyse impossible : ${errorMessage(e)}`);
+    }
+  };
+
+  /** Parcours détaillé, fichier par fichier, pour les fichiers indiqués */
+  const startSequential = (indices: number[], from: Step) => {
+    const list = indices.map((i) => picked[i]!).filter(Boolean);
+    if (list.length === 0) return;
+    setQueue(list);
+    setCurrent(0);
+    prepareFile(list[0]);
+    setReturnStep(from);
+    setStep('configure');
+  };
+
+  const confirmBatch = async () => {
+    if (!batch) return;
+    const chosen = batch.filter((e) => e.status === 'ready' && selected.has(e.index) && e.analysis);
+    if (chosen.length === 0) return;
+    setStep('batch-importing');
+    setProgress({ done: 0, total: chosen.length });
+    const results = await runBatch(
+      chosen,
+      (e) => {
+        const p = e.analysis!.params;
+        const target = p.targetKind === 'new' ? { kind: 'new' as const, name: p.newName } : { kind: 'existing' as const, collectionId: p.existingId };
+        // Chaque fichier dans sa propre transaction ; la comparaison définitive est refaite à l'intérieur
+        return commitImport(db, target, e.name, e.analysis!.build.drafts, new Date().toISOString());
+      },
+      (done, total) => setProgress({ done, total }),
+    );
+    setBatchResults(results);
+    try {
+      await reload();
+      setRefreshError(null);
+    } catch (e) {
+      setRefreshError(errorMessage(e));
+    }
+    if (results.some((r) => r.outcome)) void navigator.storage?.persist?.().catch(() => undefined);
+    setStep('batch-done');
   };
 
   const onPick = async (files: FileList | null) => {
@@ -101,6 +163,14 @@ export function Import() {
       } catch (e) {
         list.push({ name: f.name, readError: e instanceof Error ? e.message : String(e) });
       }
+    }
+    setPicked(list);
+    setReturnStep(null);
+    if (list.length > 1) {
+      setQueue([]);
+      setStep('batch');
+      void analyseBatch(list);
+      return;
     }
     setQueue(list);
     setCurrent(0);
@@ -120,7 +190,6 @@ export function Import() {
     const token = gate.current.begin(); // toute analyse plus ancienne devient caduque
     setError(null);
     setAnalysis(null); // l'ancien aperçu est invalidé immédiatement
-    setResetIds(new Set()); // par défaut, chaque carte modifiée garde son état de mémorisation
     setAnalysing(true);
     setShowAllIssues(false);
     setStep('preview');
@@ -165,11 +234,8 @@ export function Import() {
     const target = p.targetKind === 'new' ? { kind: 'new' as const, name: p.newName } : { kind: 'existing' as const, collectionId: p.existingId };
     try {
       // I1 : la transaction et le rafraîchissement de l'écran sont deux étapes distinctes
-      const resetReviewFor = [...resetIds];
-      const res = await runImport(
-        () => commitImport(db, target, file.name, valid.build.drafts, new Date().toISOString(), { resetReviewFor }),
-        reload,
-      );
+      // v1.3 (lot B) : l'effet de chaque modification sur la mémorisation est décidé par l'application
+      const res = await runImport(() => commitImport(db, target, file.name, valid.build.drafts, new Date().toISOString()), reload);
       setOutcome(res.outcome);
       setRefreshError(res.refreshError ?? null);
       setStep('done');
@@ -193,14 +259,47 @@ export function Import() {
   const reset = () => {
     setQueue([]);
     setCurrent(0);
+    setPicked([]);
+    setBatch(null);
+    setBatchResults([]);
+    setReturnStep(null);
     setStep('pick');
   };
+
+  // ---------- Plusieurs fichiers : validation en une fois ----------
+  if (step === 'batch' || step === 'batch-importing' || step === 'batch-done') {
+    return (
+      <BatchScreen
+        step={step}
+        batch={batch}
+        batchError={batchError}
+        selected={selected}
+        progress={progress}
+        results={batchResults}
+        refreshError={refreshError}
+        refreshing={refreshing}
+        onRetryAnalysis={() => void analyseBatch(picked)}
+        onToggle={(i, on) =>
+          setSelected((s) => {
+            const next = new Set(s);
+            if (on) next.add(i);
+            else next.delete(i);
+            return next;
+          })
+        }
+        onConfirm={() => void confirmBatch()}
+        onSequential={(indices, from) => startSequential(indices, from)}
+        onRefresh={() => void refresh()}
+        onReset={reset}
+      />
+    );
+  }
 
   // ---------- Étape 1 : choix des fichiers ----------
   if (step === 'pick' || !file) {
     return (
       <div className="page">
-        <TopBar title="Importer" />
+        <TopBar title="Importer" back={nav.back} backLabel={nav.backLabel} />
         <section className="card-block">
           <p>Choisissez un ou plusieurs fichiers CSV. Les cartes et collections existantes ne sont jamais effacées.</p>
           <label className="btn primary block file-btn">
@@ -235,7 +334,13 @@ export function Import() {
               setStep('configure');
             }
           : step === 'configure'
-            ? reset
+            ? returnStep && current === 0
+              ? () => {
+                  // Retour à l'import groupé tant qu'aucun fichier n'a été traité dans ce parcours
+                  setQueue([]);
+                  setStep(returnStep);
+                }
+              : reset
             : undefined
       }
     />
@@ -346,9 +451,7 @@ export function Import() {
                 {plural(Object.values(mapping).filter((v) => v !== undefined).length, 'champ associé', 'champs associés')}
               </span>
             </span>
-            <svg className="chev-icon" viewBox="0 0 24 24" aria-hidden="true">
-              <path d="M6 9l6 6 6-6" />
-            </svg>
+            <Disclosure open={mapOpen} />
           </button>
           <div id="column-mapping" className="disclosure-body" hidden={!mapOpen}>
             {TARGET_FIELDS.filter((f) => !f.advanced).map((f) => fieldSelect(f.field, f.label, f.required))}
@@ -428,16 +531,6 @@ export function Import() {
     const byMatiere = new Map<string, number>();
     for (const d of build.drafts) byMatiere.set(d.matiere, (byMatiere.get(d.matiere) ?? 0) + 1);
     const nMcq = build.drafts.filter((d) => d.formatQuestion === 'mcq').length;
-    const majorChanges = plan.toUpdate.filter((u) => u.majorChange).length;
-    // Cartes modifiées qui ont déjà un état de mémorisation : choix explicite, carte par carte
-    const withMemory = plan.toUpdate.filter((u) => u.majorChange && review.data?.states.has(u.existing.cardId));
-    const toggleReset = (id: string, on: boolean) =>
-      setResetIds((prev) => {
-        const nextSet = new Set(prev);
-        if (on) nextSet.add(id);
-        else nextSet.delete(id);
-        return nextSet;
-      });
     const nothing = plan.toAdd.length === 0 && plan.toUpdate.length === 0;
     const samples: CardDraft[] = [
       ...build.drafts.filter((d) => d.formatQuestion === 'mcq').slice(0, 1),
@@ -447,68 +540,31 @@ export function Import() {
     return (
       <div className="page with-action-bar">
         {header}
-        <section className="card-block">
-          <h3 className="label">Résultat de l'analyse</h3>
-          <ul className="kv">
-            <li>
-              <span>Cartes valides</span>
-              <strong>{build.drafts.length}</strong>
-            </li>
-            <li>
-              <span>QCM / questions ouvertes</span>
-              <strong>
-                {nMcq} / {build.drafts.length - nMcq}
-              </strong>
-            </li>
-            {[...byMatiere].map(([m, n]) => (
-              <li key={m}>
-                <span>Matière « {m} »</span>
-                <strong>{n}</strong>
-              </li>
-            ))}
-            <li>
-              <span>Lignes CSV mal formées (exclues)</span>
-              <strong>{malformed.length}</strong>
-            </li>
-            <li>
-              <span>QCM non analysables {ambiguousAsOpen ? '(importés en questions ouvertes)' : '(exclus)'}</span>
-              <strong>{ambiguous.length}</strong>
-            </li>
-            <li>
-              <span>Autres lignes ignorées</span>
-              <strong>{otherErrors.length}</strong>
-            </li>
-            <li>
-              <span>Avertissements</span>
-              <strong>{warnings.length}</strong>
-            </li>
-          </ul>
-        </section>
-
+        {/* Lot D : l'effet sur la bibliothèque d'abord, en résumé ; le détail de l'analyse ensuite */}
         <section className="card-block">
           <h3 className="label">Effet sur la bibliothèque</h3>
-          <ul className="kv">
-            <li>
-              <span>Nouvelles cartes</span>
-              <strong>{plan.toAdd.length}</strong>
-            </li>
+          <div className={`effect-grid${targetKind === 'existing' ? ' four' : ''}`}>
+            <p className="effect-tile">
+              <strong>{num(plan.toAdd.length)}</strong>
+              <span>{plan.toAdd.length > 1 ? 'nouvelles cartes' : 'nouvelle carte'}</span>
+            </p>
             {targetKind === 'existing' && (
               <>
-                <li>
-                  <span>Cartes modifiées</span>
-                  <strong>{plan.toUpdate.length}</strong>
-                </li>
-                <li>
-                  <span>Cartes inchangées</span>
-                  <strong>{plan.unchanged}</strong>
-                </li>
-                <li>
-                  <span>Cartes absentes du fichier (conservées)</span>
-                  <strong>{plan.keptAbsent}</strong>
-                </li>
+                <p className="effect-tile">
+                  <strong>{num(plan.toUpdate.length)}</strong>
+                  <span>{plan.toUpdate.length > 1 ? 'cartes modifiées' : 'carte modifiée'}</span>
+                </p>
+                <p className="effect-tile">
+                  <strong>{num(plan.unchanged)}</strong>
+                  <span>{plan.unchanged > 1 ? 'inchangées' : 'inchangée'}</span>
+                </p>
+                <p className="effect-tile">
+                  <strong>{num(plan.keptAbsent)}</strong>
+                  <span>absentes du fichier, conservées</span>
+                </p>
               </>
             )}
-          </ul>
+          </div>
           {targetKind === 'existing' && (plan.addedWithoutId > 0 || plan.unmatchedExistingWithoutId > 0) && (
             <p className="notice">
               {plan.addedWithoutId} carte(s) sans identifiant n'ont pas de copie strictement identique dans la collection : elles seront
@@ -529,37 +585,54 @@ export function Import() {
               {plan.toUpdate.filter((u) => u.existing.editedAt).length > 1 ? 'seront remplacées' : 'sera remplacée'} par la version du fichier.
             </p>
           )}
-          {majorChanges > 0 && (
-            <p className="notice">
-              {plural(majorChanges, 'carte existante a', 'cartes existantes ont')} une question ou une réponse modifiée. Leur identifiant interne est
-              conservé{withMemory.length > 0 ? ', ainsi que leur état de mémorisation, sauf si vous choisissez ci-dessous de le réinitialiser.' : '.'}
-            </p>
-          )}
-          {withMemory.length > 0 && (
-            <details className="advanced" open={withMemory.length <= 10}>
-              <summary>
-                Mémorisation des cartes modifiées ({resetIds.size} réinitialisée{resetIds.size > 1 ? 's' : ''} sur {withMemory.length})
-              </summary>
-              <p className="muted small">
-                Cochez une carte pour la faire repartir de zéro en révision (elle redeviendra « nouvelle »). Sans coche, ses échéances sont
-                conservées. L'historique des révisions est toujours conservé.
-              </p>
-              {withMemory.map((u) => (
-                <label key={u.existing.cardId} className="radio-row">
-                  <input
-                    type="checkbox"
-                    checked={resetIds.has(u.existing.cardId)}
-                    onChange={(e) => toggleReset(u.existing.cardId, e.target.checked)}
-                  />
-                  <span className="small">
-                    {u.existing.externalId ? `${u.existing.externalId} — ` : ''}
-                    {u.draft.question.slice(0, 80)}
-                  </span>
-                </label>
-              ))}
-            </details>
-          )}
         </section>
+
+        <section className="card-block">
+          <h3 className="label">Détail de l'analyse</h3>
+          <ul className="kv">
+            <li>
+              <span>Cartes valides</span>
+              <strong>{build.drafts.length}</strong>
+            </li>
+            <li>
+              <span>QCM / questions ouvertes</span>
+              <strong>
+                {nMcq} / {build.drafts.length - nMcq}
+              </strong>
+            </li>
+            {[...byMatiere].map(([m, n]) => (
+              <li key={m}>
+                <span>Matière « {m} »</span>
+                <strong>{n}</strong>
+              </li>
+            ))}
+            {malformed.length > 0 && (
+              <li>
+                <span>Lignes CSV mal formées (exclues)</span>
+                <strong>{malformed.length}</strong>
+              </li>
+            )}
+            {ambiguous.length > 0 && (
+              <li>
+                <span>QCM non analysables {ambiguousAsOpen ? '(importés en questions ouvertes)' : '(exclus)'}</span>
+                <strong>{ambiguous.length}</strong>
+              </li>
+            )}
+            {otherErrors.length > 0 && (
+              <li>
+                <span>Autres lignes ignorées</span>
+                <strong>{otherErrors.length}</strong>
+              </li>
+            )}
+            {warnings.length > 0 && (
+              <li>
+                <span>Avertissements</span>
+                <strong>{warnings.length}</strong>
+              </li>
+            )}
+          </ul>
+        </section>
+
 
         {build.fileWarnings.map((w, i) => (
           <p key={i} className="notice small">
@@ -681,12 +754,6 @@ export function Import() {
                 <strong>{outcome.keptAbsent}</strong>
               </li>
             )}
-            {outcome.reviewReset > 0 && (
-              <li>
-                <span>Mémorisations réinitialisées</span>
-                <strong>{outcome.reviewReset}</strong>
-              </li>
-            )}
           </ul>
         )}
       </section>
@@ -711,6 +778,240 @@ export function Import() {
         <button type="button" className="btn secondary block" onClick={reset}>
           Importer d'autres fichiers
         </button>
+      </div>
+    </div>
+  );
+}
+
+// ---------- Import groupé (retours d'essai du 7 décembre 2026) ----------
+
+const STATUS_LABEL: Record<BatchEntry['status'], string> = { ready: 'Prêt', nothing: 'Rien à importer', check: 'À vérifier' };
+
+function effectLine(e: BatchEntry): string | null {
+  const plan = e.analysis?.plan;
+  if (!plan) return null;
+  if (!e.existing) return plural(plan.toAdd.length, 'nouvelle carte', 'nouvelles cartes');
+  return [
+    plural(plan.toAdd.length, 'nouvelle carte', 'nouvelles cartes'),
+    plural(plan.toUpdate.length, 'modifiée', 'modifiées'),
+    plural(plan.unchanged, 'inchangée', 'inchangées'),
+  ].join(' · ');
+}
+
+function BatchScreen(props: {
+  step: 'batch' | 'batch-importing' | 'batch-done';
+  batch: BatchEntry[] | null;
+  batchError: string | null;
+  selected: Set<number>;
+  progress: { done: number; total: number };
+  results: BatchResult<ImportOutcome>[];
+  refreshError: string | null;
+  refreshing: boolean;
+  onRetryAnalysis: () => void;
+  onToggle: (index: number, on: boolean) => void;
+  onConfirm: () => void;
+  onSequential: (indices: number[], from: Step) => void;
+  onRefresh: () => void;
+  onReset: () => void;
+}) {
+  const { step, batch, selected } = props;
+  const header = <TopBar title="Importer plusieurs fichiers" back={step === 'batch-importing' ? undefined : props.onReset} backLabel="Importer" />;
+
+  if (step === 'batch-importing') {
+    return (
+      <div className="page center">
+        <p className="strong" aria-live="polite">
+          Import en cours… fichier {Math.min(props.progress.done + 1, props.progress.total)} sur {props.progress.total}
+        </p>
+        <p className="muted">Ne fermez pas la page.</p>
+      </div>
+    );
+  }
+
+  if (!batch) {
+    return (
+      <div className="page">
+        {header}
+        {props.batchError ? (
+          <ErrorNotice message={props.batchError} onRetry={props.onRetryAnalysis} />
+        ) : (
+          <p className="muted center" aria-live="polite">
+            Analyse des fichiers…
+          </p>
+        )}
+      </div>
+    );
+  }
+
+  if (step === 'batch-done') {
+    const done = props.results.filter((r) => r.outcome);
+    const failed = props.results.filter((r) => r.error);
+    const imported = new Set(done.map((r) => r.index));
+    const remaining = batch.filter((e) => e.status !== 'nothing' && !imported.has(e.index));
+    const added = done.reduce((n, r) => n + r.outcome!.added, 0);
+    const updated = done.reduce((n, r) => n + r.outcome!.updated, 0);
+    return (
+      <div className="page">
+        {header}
+        <section className="card-block">
+          <h3 className="label">{failed.length === 0 ? 'Importation réussie' : 'Importation terminée'}</h3>
+          <div className="effect-grid four">
+            <p className="effect-tile">
+              <strong>{num(added)}</strong>
+              <span>{added > 1 ? 'cartes ajoutées' : 'carte ajoutée'}</span>
+            </p>
+            <p className="effect-tile">
+              <strong>{num(updated)}</strong>
+              <span>{updated > 1 ? 'cartes mises à jour' : 'carte mise à jour'}</span>
+            </p>
+          </div>
+          <p className="small">
+            {plural(done.length, 'fichier importé', 'fichiers importés')}. Les cartes sont enregistrées sur cet appareil.
+          </p>
+        </section>
+        <ul className="batch-list" aria-label="Résultat par fichier">
+          {props.results.map((r) => (
+            <li key={r.index} className={`batch-file ${r.error ? 'failed' : 'ready'}`}>
+              <div className="batch-head">
+                <span className="batch-name">{r.name}</span>
+                <span className={`batch-tag ${r.error ? 'check' : 'ready'}`}>{r.error ? 'Non importé' : 'Importé'}</span>
+              </div>
+              {r.outcome ? (
+                <p className="small muted">
+                  {plural(r.outcome.added, 'ajoutée', 'ajoutées')} · {plural(r.outcome.updated, 'mise à jour', 'mises à jour')} ·{' '}
+                  {plural(r.outcome.unchanged, 'inchangée', 'inchangées')}
+                  {r.outcome.keptAbsent > 0 ? ` · ${plural(r.outcome.keptAbsent, 'conservée', 'conservées')} (absente${r.outcome.keptAbsent > 1 ? 's' : ''} du fichier)` : ''}
+                </p>
+              ) : (
+                <p className="small batch-error">Import annulé pour ce fichier, aucune donnée modifiée : {r.error}</p>
+              )}
+            </li>
+          ))}
+        </ul>
+        {remaining.length > 0 && (
+          <p className="small muted">
+            Pas encore importé{remaining.length > 1 ? 's' : ''} : {remaining.map((e) => `« ${e.name} »`).join(', ')}.
+          </p>
+        )}
+        {props.refreshError && (
+          <ErrorNotice
+            message={`L'importation est bien enregistrée, mais l'affichage de la bibliothèque n'a pas pu être actualisé (${props.refreshError}). Inutile de réimporter les fichiers.`}
+            onRetry={props.onRefresh}
+            retryLabel="Actualiser la bibliothèque"
+            busy={props.refreshing}
+          />
+        )}
+        <div className="button-stack">
+          {remaining.length > 0 && (
+            <button type="button" className="btn primary block" onClick={() => props.onSequential(remaining.map((e) => e.index), 'batch-done')}>
+              Vérifier {remaining.length > 1 ? `les ${remaining.length} fichiers restants` : 'le fichier restant'}
+            </button>
+          )}
+          <a className={`btn ${remaining.length > 0 ? 'secondary' : 'primary'} block`} href={href('library')}>
+            Voir la bibliothèque
+          </a>
+          <button type="button" className="btn secondary block" onClick={props.onReset}>
+            Importer d'autres fichiers
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const chosen = batch.filter((e) => e.status === 'ready' && selected.has(e.index));
+  const cards = chosen.reduce((n, e) => n + e.toWrite, 0);
+  const toCheck = batch.filter((e) => e.status === 'check').length;
+  const all = batch.map((e) => e.index);
+  return (
+    <div className="page with-action-bar">
+      {header}
+      <section className="card-block">
+        <p className="small">
+          {plural(batch.length, 'fichier analysé', 'fichiers analysés')}. Chaque fichier va dans sa propre collection ; un fichier déjà importé met à
+          jour sa collection. Aucune carte n'est supprimée.
+        </p>
+        {batch.some((e) => e.status === 'ready') ? (
+          <div className="effect-grid four">
+            <p className="effect-tile">
+              <strong>{num(chosen.length)}</strong>
+              <span>{chosen.length > 1 ? 'fichiers sélectionnés' : 'fichier sélectionné'}</span>
+            </p>
+            <p className="effect-tile">
+              <strong>{num(cards)}</strong>
+              <span>{cards > 1 ? 'cartes à enregistrer' : 'carte à enregistrer'}</span>
+            </p>
+          </div>
+        ) : toCheck === 0 ? (
+          <p className="small strong">Rien à importer : les cartes de ces fichiers sont déjà à jour.</p>
+        ) : null}
+        {toCheck > 0 && (
+          <p className="small">
+            {plural(toCheck, 'fichier demande', 'fichiers demandent')} un choix de votre part : {toCheck > 1 ? 'ils seront proposés' : 'il sera proposé'} après
+            l'import, un par un.
+          </p>
+        )}
+      </section>
+
+      <ul className="batch-list" aria-label="Fichiers sélectionnés">
+        {batch.map((e) => {
+          const line = effectLine(e);
+          const nameId = `batch-name-${e.index}`;
+          return (
+            <li key={e.index} className={`batch-file ${e.status}`}>
+              <div className="batch-head">
+                {e.status === 'ready' ? (
+                  <input
+                    type="checkbox"
+                    className="batch-check"
+                    checked={selected.has(e.index)}
+                    aria-labelledby={nameId}
+                    onChange={(ev) => props.onToggle(e.index, ev.target.checked)}
+                  />
+                ) : null}
+                <span id={nameId} className="batch-name">
+                  {e.name}
+                </span>
+                <span className={`batch-tag ${e.status}`}>{STATUS_LABEL[e.status]}</span>
+              </div>
+              {e.destination && <p className="small">{e.destination}</p>}
+              {line && <p className="small muted">{e.status === 'nothing' ? 'Toutes les cartes sont déjà à jour.' : line}</p>}
+              {e.reasons.map((r, i) => (
+                <p key={`r${i}`} className="small batch-reason">
+                  {r}
+                </p>
+              ))}
+              {e.notes.map((n, i) => (
+                <p key={`n${i}`} className="small muted">
+                  {n}
+                </p>
+              ))}
+            </li>
+          );
+        })}
+      </ul>
+
+      <div className="button-stack">
+        <button type="button" className="btn secondary block" onClick={() => props.onSequential(all, 'batch')}>
+          Vérifier fichier par fichier
+        </button>
+      </div>
+
+      <div className="action-bar">
+        {batch.some((e) => e.status === 'ready') ? (
+          <button type="button" className="btn primary block" disabled={chosen.length === 0} onClick={props.onConfirm}>
+            {chosen.length === 0
+              ? 'Aucun fichier sélectionné'
+              : `Importer ${chosen.length > 1 ? `les ${chosen.length} fichiers` : 'le fichier'} (${plural(cards, 'carte', 'cartes')})`}
+          </button>
+        ) : toCheck > 0 ? (
+          <button type="button" className="btn primary block" onClick={() => props.onSequential(batch.filter((e) => e.status === 'check').map((e) => e.index), 'batch')}>
+            Vérifier {toCheck > 1 ? `les ${toCheck} fichiers` : 'le fichier'}
+          </button>
+        ) : (
+          <button type="button" className="btn secondary block" onClick={props.onReset}>
+            Rien à importer — terminer
+          </button>
+        )}
       </div>
     </div>
   );

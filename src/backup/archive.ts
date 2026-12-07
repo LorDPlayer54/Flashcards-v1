@@ -186,7 +186,7 @@ export function parseBackup(text: string, supportedVersion: number = BACKUP_VERS
       err(`${where} : champ obligatoire absent ou invalide.`);
       continue;
     }
-    for (const k of ['theme', 'lecon', 'notion', 'typePedagogique', 'difficulte', 'explication', 'astucePiege', 'externalId'] as const) {
+    for (const k of ['theme', 'lecon', 'notion', 'typePedagogique', 'difficulte', 'explication', 'astucePiege', 'externalId', 'historyFrom'] as const) {
       if (c[k] !== undefined && !isStr(c[k])) err(`${where} : champ « ${k} » invalide.`);
     }
     if (c.formatQuestion === 'mcq') {
@@ -262,6 +262,8 @@ export function parseBackup(text: string, supportedVersion: number = BACKUP_VERS
     const where = `État de mémorisation n° ${i + 1}`;
     if (!isObj(st) || !isNonEmpty(st.cardId) || !isStr(st.dueDay) || !isNum(st.intervalDays) || !RATINGS.has(st.lastRating as string) || (st.status !== 'learning' && st.status !== 'review'))
       return err(`${where} : contenu invalide.`);
+    // v1.3 (lot B) : vérification après reformulation
+    if (st.checkDay !== undefined && !isStr(st.checkDay)) return err(`${where} : contenu invalide.`);
     if (stateIds.has(st.cardId)) return err(`${where} : carte en double.`);
     stateIds.add(st.cardId);
     if (!cardIds.has(st.cardId)) {
@@ -278,6 +280,14 @@ export function parseBackup(text: string, supportedVersion: number = BACKUP_VERS
     const where = `Ligne d'historique n° ${i + 1}`;
     if (!isObj(l) || !isNonEmpty(l.logId) || !isNonEmpty(l.cardId) || !isStr(l.day) || !RATINGS.has(l.rating as string)) return err(`${where} : contenu invalide.`);
     if (logIds.has(l.logId)) return err(`${where} : identifiant en double.`);
+    // v1.3 : champs facultatifs (notion, évaluation sans effet, point de décision de l'accélération, question évaluée)
+    if (
+      (l.unit !== undefined && !isStr(l.unit)) ||
+      (l.noEffect !== undefined && l.noEffect !== true) ||
+      (l.accel !== undefined && l.accel !== 0 && l.accel !== 14 && l.accel !== 30) ||
+      (l.questionFrom !== undefined && !isStr(l.questionFrom))
+    )
+      return err(`${where} : contenu invalide.`);
     logIds.add(l.logId);
     // L'historique d'une carte supprimée est conservé (règle du lot 2)
     reviewLog.push(l as unknown as ReviewLogEntry);

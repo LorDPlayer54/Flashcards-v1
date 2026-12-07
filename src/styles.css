@@ -234,22 +234,40 @@ select {
   min-height: 44px;
   margin-bottom: 6px;
 }
+/* Retours d'essai du 7 décembre 2026 : bouton Retour visible (pastille bordée), même place qu'avant, zone tactile de 44 px */
 .back-link {
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  min-height: 44px;
-  padding: 0 8px 0 0;
-  border: 0;
-  background: none;
-  color: var(--muted);
+  gap: 4px;
+  min-height: 40px;
+  margin: 2px 0;
+  padding: 0 14px 0 8px;
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow);
+  color: var(--text);
   font-size: 0.875rem;
-  font-weight: 700;
+  font-weight: 750;
+  line-height: 1.2;
   text-decoration: none;
+  cursor: pointer;
+}
+.back-link:hover {
+  border-color: var(--sel-border);
+}
+.back-link:active {
+  background: var(--soft);
+}
+.back-link:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
 }
 .back-link .icon {
-  width: 18px;
-  height: 18px;
+  width: 20px;
+  height: 20px;
+  stroke-width: 2.3;
+  color: var(--primary);
 }
 .top-title {
   margin: 4px 0 0;
@@ -3504,6 +3522,17 @@ button.mono-chip.more {
   border-color: var(--sel-border);
   background: var(--sel-bg);
 }
+/* v1.3 (lot A) : temps de révision par jour, « Autre durée » sur toute la largeur (habillage final au lot D) */
+.daily-time-picker .quickset button {
+  white-space: nowrap;
+  padding: 0 4px;
+}
+.daily-time-picker .quickset button:last-child {
+  grid-column: 1 / -1;
+}
+.daily-time-picker {
+  margin-bottom: 14px;
+}
 .compact-picker {
   margin-bottom: 18px;
   border: 1px solid var(--border);
@@ -4199,3 +4228,260 @@ input[type='file']::file-selector-button {
 .action-bar.edit-actions .btn.secondary { flex: 0 0 auto; }
 .action-bar.edit-actions .btn.primary { flex: 1; min-width: 0; }
 .labels-v1 h2.field-label { font-size: 0.75rem; margin: 18px 0 6px; }
+
+/* ---------- v1.3 (lot D) : écarts avec les maquettes de novembre ----------
+   Recherche V1 et Libellés V1 (figées), Réglages V3 (switch) et Collections V2 : échelle typographique des maquettes,
+   mesurée à 390 px (valeurs en rem, base 16 px ; la taille « Grande » du texte les agrandit toutes). Sous-écrans de
+   Plus : même densité. Aucune autre page n'est touchée. */
+:is(.search-v1, .labels-v1, .more-sub) .lead { font-size: 0.8125rem; line-height: 1.58; }
+:is(.search-v1, .labels-v1) .field-label { font-size: 0.65625rem; font-weight: 800; letter-spacing: 0.08em; }
+:is(.search-v1, .labels-v1) .search-field input,
+.search-v1 select.input { font-size: 0.875rem; }
+.search-v1 .segmented button { font-size: 0.75rem; font-weight: 700; border-radius: 11px; }
+.search-v1 .segmented button.on { font-weight: 800; }
+.search-v1 .result-head { font-size: 0.75rem; color: var(--muted); }
+.search-v1 .result-count { font-size: 0.875rem; }
+.search-v1 .btn.primary.block { font-size: 0.8125rem; font-weight: 800; min-height: 48px; border-radius: 13px; }
+.search-row { gap: 10px; padding: 11px 0; }
+.search-row .monogram.sm { font-size: 0.6875rem; border-radius: 9px; }
+.search-q { font-size: 0.8125rem; font-weight: 800; line-height: 1.48; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.search-row .row-sub { font-size: 0.6875rem; line-height: 1.4; }
+.search-snippet { font-size: 0.75rem; line-height: 1.45; }
+.format-badge { font-size: 0.625rem; padding: 3px 6px; }
+
+.labels-v1 h2 { font-size: 1.0625rem; font-weight: 800; }
+.labels-v1 .labels-head .small, .labels-v1 p.muted.small { font-size: 0.75rem; line-height: 1.5; }
+.labels-v1 p.muted { font-size: 0.8125rem; }
+.labels-row .row-main > strong { font-size: 0.8125rem; font-weight: 800; line-height: 1.35; }
+.labels-row .row-sub { font-size: 0.6875rem; line-height: 1.3; }
+.level-badge { font-size: 0.6875rem; font-weight: 800; }
+.labels-library-link { font-size: 0.75rem; font-weight: 800; text-decoration: underline; text-underline-offset: 3px; }
+.labels-row .btn.small { font-size: 0.6875rem; font-weight: 800; padding: 6px 10px; border-radius: 9px; }
+
+.more-sub h2 { font-size: 1.0625rem; }
+.more-sub .help { font-size: 0.75rem; line-height: 1.5; }
+.more-sub .simple-head .btn.small { min-height: 39px; padding: 6px 11px; font-size: 0.75rem; font-weight: 800; border-radius: 11px; }
+/* Réglages V3 : le réglage est présenté à plat, sans encadré */
+.setting-flat { margin-top: 4px; }
+.setting-flat .setting-line { border-bottom: 0; padding: 6px 0; min-height: 56px; }
+.setting-flat .setting-line b { font-size: 0.8125rem; font-weight: 800; }
+.setting-flat .setting-line small { font-size: 0.6875rem; line-height: 1.5; }
+.setting-flat .help { font-size: 0.625rem; margin-top: 6px; }
+/* Collections V2 : nom, nombre de cartes et de fichiers, bouton « Supprimer » par collection */
+.compact-picker .csv-mark.large { width: 44px; height: 44px; display: grid; place-items: center; padding: 0; border-radius: 12px; font-size: 0.6875rem; color: var(--text); }
+.compact-picker .picker-button { background: var(--soft); color: var(--text); font-size: 0.875rem; font-weight: 750; border-radius: 10px; }
+.compact-picker .setting-title { font-size: 0.875rem; }
+.compact-picker .setting-sub { font-size: 0.6875rem; }
+.del-collection > .del-row { gap: 8px; }
+.del-toggle.strong span { font-size: 0.8125rem; font-weight: 800; }
+.del-toggle.strong small { display: block; font-size: 0.6875rem; font-weight: 400; color: var(--muted); margin-top: 2px; }
+.btn.danger-soft { background: var(--ko-soft); border: 1px solid color-mix(in srgb, var(--ko) 45%, transparent); color: var(--ko); }
+.del-collection .btn.danger-soft.small { flex: none; min-height: 36px; padding: 6px 10px; font-size: 0.6875rem; font-weight: 800; border-radius: 9px; }
+/* Lot D : page « Sauvegarder mes données » (état, bouton et résultat réunis) */
+.backup-card { padding: 16px; border: 1px solid var(--border); border-radius: 16px; background: var(--surface); }
+.backup-state { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.backup-mark { flex: none; width: 44px; height: 44px; border-radius: 12px; display: grid; place-items: center; background: var(--soft); color: var(--muted); }
+.backup-mark svg { width: 22px; height: 22px; }
+.backup-mark.ok { background: var(--cat-easy-bg); color: var(--primary); box-shadow: inset 0 0 0 1px var(--cat-easy-bd); }
+.backup-mark.warn { background: var(--cat-hard-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--cat-hard-bd); }
+.backup-label { margin: 0; font-size: 0.6875rem; font-weight: 800; letter-spacing: 0.08em; text-transform: uppercase; color: var(--muted); }
+.backup-date { margin: 2px 0 0; font-size: 1rem; font-weight: 800; color: var(--text); font-variant-numeric: tabular-nums; }
+.backup-warn { margin: 4px 0 0; font-size: 0.75rem; line-height: 1.45; color: var(--muted); }
+.backup-button { min-height: 52px; font-size: 0.9375rem; font-weight: 800; }
+.backup-result { margin: 12px 0 0; padding: 10px 12px; border-radius: 12px; background: var(--soft); font-size: 0.8125rem; line-height: 1.5; color: var(--text); overflow-wrap: anywhere; }
+.backup-confirm { padding: 14px; border-radius: 14px; background: var(--cat-hard-bg); box-shadow: inset 0 0 0 1px var(--cat-hard-bd); }
+.backup-confirm h2 { margin: 0 0 6px; font-size: 1rem; }
+.backup-confirm p { margin: 0 0 12px; font-size: 0.8125rem; line-height: 1.5; }
+.backup-confirm .btn + .btn { margin-top: 8px; }
+.backup-about { margin: 14px 2px 0; }
+/* Lot D : révision du jour terminée */
+.day-done-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+.day-done-mark { flex: none; width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; background: var(--cat-easy-bg); color: var(--primary); box-shadow: inset 0 0 0 1px var(--cat-easy-bd); }
+.day-done-mark svg { width: 22px; height: 22px; }
+.day-done-title { margin: 2px 0 0; font-size: 1.0625rem; font-weight: 800; color: var(--text); }
+.day-done-sub { margin: 4px 0 0; font-size: 0.8125rem; line-height: 1.5; color: var(--muted); }
+/* Lot D : aperçu d'import, effet sur la bibliothèque en résumé */
+.effect-grid { display: grid; grid-template-columns: 1fr; gap: 8px; margin-top: 8px; }
+.effect-grid.four { grid-template-columns: 1fr 1fr; }
+.effect-tile { margin: 0; padding: 12px; border-radius: 12px; background: var(--soft); display: flex; flex-direction: column; gap: 2px; }
+.effect-tile strong { font-size: 1.375rem; font-weight: 800; font-variant-numeric: tabular-nums; color: var(--text); line-height: 1.15; }
+.effect-tile span { font-size: 0.75rem; color: var(--muted); line-height: 1.35; }
+.more-sub .del-tools .text-button { font-size: 0.8125rem; font-weight: 800; }
+.more-sub .del-tree .del-toggle span, .more-sub .del-leaf { font-size: 0.8125rem; }
+.more-sub .del-count { font-size: 0.75rem; }
+
+/* Retours d'essai du 7 décembre 2026 : sauvegarde, fichier déjà choisi (Chrome) et changement d'emplacement */
+.backup-place {
+  margin: 10px 0 0;
+  color: var(--muted);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+}
+.backup-place .text-button {
+  font-size: inherit;
+}
+
+/* Retours d'essai du 7 décembre 2026 : indicateur de dépliage commun (rond, chevron épais, pivote à l'ouverture) */
+.disclosure-chev {
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  width: 30px;
+  height: 30px;
+  margin-left: auto;
+  border: 1px solid var(--border);
+  border-radius: 50%;
+  background: var(--soft);
+  color: var(--primary);
+  transition: transform 0.2s ease, background-color 0.2s ease;
+}
+.disclosure-chev svg,
+.del-toggle .disclosure-chev svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 2.6;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+  transform: none;
+}
+.disclosure-chev.open,
+details[open] > summary .disclosure-chev.follows-details {
+  transform: rotate(180deg);
+  border-color: var(--sel-border);
+  background: var(--primary-soft);
+}
+:is(button, summary):hover > .disclosure-chev {
+  border-color: var(--sel-border);
+}
+/* Dans un libellé (arbres, collections) : avant le texte, sans pousser à droite */
+.del-toggle .disclosure-chev,
+.tree-toggle .disclosure-chev,
+.tree-disclosure .disclosure-chev {
+  margin-left: 0;
+}
+.del-toggle .disclosure-chev {
+  width: 26px;
+  height: 26px;
+}
+.tree-toggle,
+.tree-disclosure {
+  display: grid;
+  place-items: center;
+}
+.error-item .card-row .disclosure-chev {
+  align-self: center;
+}
+
+/* Retours d'essai du 7 décembre 2026 : actions de la bibliothèque en tuiles toujours visibles (au lieu de « Plus d'actions ») */
+.level-actions {
+  margin: 18px 0 8px;
+}
+.level-actions-title {
+  margin: 0 0 8px;
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.11em;
+  text-transform: uppercase;
+}
+.action-tiles {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.action-tile {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
+  min-height: 56px;
+  padding: 8px 12px 8px 8px;
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  background: var(--surface);
+  box-shadow: 0 1px 3px var(--shadow);
+  color: var(--text);
+  font-size: 0.875rem;
+  font-weight: 750;
+  line-height: 1.25;
+  text-decoration: none;
+}
+.action-tile:active {
+  background: var(--soft);
+}
+.action-tile small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted);
+  font-size: 0.75rem;
+  font-weight: 600;
+}
+.action-ico {
+  display: grid;
+  place-items: center;
+  flex: none;
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  background: var(--soft);
+  color: var(--primary);
+}
+.action-ico .icon {
+  width: 20px;
+  height: 20px;
+}
+.action-tiles > .action-tile:last-child:nth-child(odd) {
+  grid-column: 1 / -1;
+}
+.level-head .level-actions {
+  margin-top: 14px;
+}
+
+/* ---------- Import de plusieurs fichiers (retours d'essai du 7 décembre 2026) ---------- */
+.batch-list { list-style: none; margin: 12px 0; padding: 0; display: flex; flex-direction: column; gap: 10px; }
+.batch-file {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 12px 14px;
+  box-shadow: 0 2px 8px var(--shadow);
+}
+.batch-file.check, .batch-file.failed { border-color: var(--cat-hard-bd); }
+.batch-file p { margin: 4px 0 0; }
+.batch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 32px; }
+.batch-check { width: 22px; height: 22px; flex: 0 0 auto; margin: 0; accent-color: var(--primary); }
+.batch-name { flex: 1 1 auto; min-width: 0; font-weight: 700; overflow-wrap: break-word; }
+.batch-tag {
+  flex: 0 0 auto;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: var(--soft);
+  color: var(--muted);
+}
+.batch-tag.ready { background: var(--ok-soft); color: var(--ok); }
+.batch-tag.check { background: var(--cat-hard-bg); color: var(--text); box-shadow: inset 0 0 0 1px var(--cat-hard-bd); }
+.batch-reason { color: var(--text); padding-left: 10px; border-left: 3px solid var(--cat-hard-bd); }
+.batch-error { color: var(--ko); }
+
+/* ---------- 1.3.0 : Créer ou modifier des cartes ---------- */
+.card-manager .create-card { display: flex; align-items: center; justify-content: center; gap: 8px; margin: 14px 0 10px; }
+.card-manager .create-card .icon { width: 20px; height: 20px; margin: 0; flex: none; }
+.card-manager .search-field { margin-bottom: 6px; }
+.edit-row { align-items: center; }
+.edit-row .edit-ico {
+  flex: 0 0 auto;
+  width: 34px;
+  height: 34px;
+  border-radius: 999px;
+  display: grid;
+  place-items: center;
+  background: var(--soft);
+  color: var(--primary);
+  border: 1px solid var(--border);
+}
+.edit-row .edit-ico .icon { width: 17px; height: 17px; }
+.card-form .label-new { margin-top: 8px; }

@@ -1,7 +1,7 @@
 // Plus › Aide › Guide : index et dix articles de lecture (contenu local, aucune écriture).
 import { GUIDE, GUIDE_GROUPS, articleById, type Block, type ToolTarget } from '../../guide/articles';
 import { ROOT_ID } from '../../taxonomy/tree';
-import { Icon, TopBar } from '../components/common';
+import { Icon, TopBar, useBackTo } from '../components/common';
 import { href, type Route } from '../router';
 
 const TARGETS: Record<ToolTarget, string> = {
@@ -94,6 +94,7 @@ function Blocks({ blocks }: { blocks: Block[] }) {
 }
 
 export function Guide({ route }: { route: Route }) {
+  const nav = useBackTo(href('more'), 'Plus');
   const article = articleById(route.path[1]);
   if (route.path[1] && !article) {
     return (
@@ -146,7 +147,7 @@ export function Guide({ route }: { route: Route }) {
   }
   return (
     <div className="page guide-index">
-      <TopBar title="Guide" back={href('more')} backLabel="Plus" lead="Tout comprendre à votre rythme, des premières cartes jusqu'aux révisions." />
+      <TopBar title="Guide" back={nav.back} backLabel={nav.backLabel} lead="Tout comprendre à votre rythme, des premières cartes jusqu'aux révisions." />
       <a className="guide-feature" href={href('guide/start')}>
         <span className="setting-icon">
           <Icon name="book" />

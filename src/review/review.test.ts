@@ -15,7 +15,10 @@ import {
   sequence,
   summarize,
 } from '../tests/session';
-import { introducedFromLog, newRemainingToday, planReview, roundRobinByMatiere, sameQueue } from './queue';
+import { introducedFromLog, passagesFromLog, planDay, remainingMinutes, roundRobinByMatiere, sameQueue } from './queue';
+
+/** v1.3 : contexte du jour ; newToday = 3 neutralise le minimum quotidien de nouvelles cartes */
+const day = (remaining: number, newToday = 3) => ({ dailyMinutes: 60, remaining, newToday });
 import { addDays, applyRating, daysBetween, isDue, isMastered, localDay, type Rating, type ReviewState } from './schedule';
 
 const D = '2026-10-30';
@@ -57,13 +60,13 @@ describe('algorithme V1', () => {
     expect(s).toMatchObject({ status: 'learning', successStreak: 1, intervalDays: 1 });
     expect(applyRating(undefined, 'c', 'hard', D, NOW)).toMatchObject({ successStreak: 0, intervalDays: 1, dueDay: '2026-10-31' });
   });
-  it('« Correct » : 3, 7, 14, 30, 60 puis 60', () => {
-    const intervals = [1, 2, 3, 4, 5, 6].map((k) => run(Array<Rating>(k).fill('good')).intervalDays);
-    expect(intervals).toEqual([3, 7, 14, 30, 60, 60]);
+  it('v1.3 (P2) « Correct » : 3, 7, 14, 30, 60, 120, 180 puis 180', () => {
+    const intervals = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => run(Array<Rating>(k).fill('good')).intervalDays);
+    expect(intervals).toEqual([3, 7, 14, 30, 60, 120, 180, 180]);
   });
-  it('« Facile » : 7, 14, 30, 60, 120 puis 120', () => {
-    const intervals = [1, 2, 3, 4, 5, 6].map((k) => run(Array<Rating>(k).fill('easy')).intervalDays);
-    expect(intervals).toEqual([7, 14, 30, 60, 120, 120]);
+  it('v1.3 (P2) « Facile » : 7, 14, 30, 60, 120, 180, 240 puis 240', () => {
+    const intervals = [1, 2, 3, 4, 5, 6, 7, 8].map((k) => run(Array<Rating>(k).fill('easy')).intervalDays);
+    expect(intervals).toEqual([7, 14, 30, 60, 120, 180, 240, 240]);
   });
   it('l’intervalle dépend de l’historique individuel', () => {
     expect(run(['good', 'easy']).intervalDays).toBe(14); // 2e réussite sur l'échelle « Facile »
@@ -112,11 +115,12 @@ const st = (cardId: string, dueDay: string, firstReviewedDay = '2026-10-01'): Re
 });
 
 describe('plafond global de nouvelles cartes (décompte par l’historique, v0.2.1)', () => {
-  const log = (cardId: string, day: string, extra: { repeat?: boolean; previousDueDay?: string } = {}) => ({
+  const log = (cardId: string, day: string, extra: { repeat?: boolean; previousDueDay?: string; mode?: 'libre' } = {}) => ({
     cardId,
     day,
     repeat: extra.repeat ?? false,
     previousDueDay: extra.previousDueDay,
+    mode: extra.mode,
   });
   it('compte les cartes vues nouvelles aujourd’hui, toutes matières confondues, une fois chacune', () => {
     const entries = [
@@ -128,9 +132,11 @@ describe('plafond global de nouvelles cartes (décompte par l’historique, v0.2
       log('d', '2026-10-29'), // autre jour
     ];
     expect(introducedFromLog(entries, D)).toBe(2);
-    expect(newRemainingToday(2, 20)).toBe(18);
-    expect(newRemainingToday(2, 1)).toBe(0);
-    expect(newRemainingToday(0, 0)).toBe(0);
+    // v1.3 : minutes utilisées = passages du jour, reprises comprises (4 aujourd'hui)
+    expect(passagesFromLog(entries, D)).toBe(5);
+    expect(passagesFromLog([...entries, log('e', D, { mode: 'libre' })], D)).toBe(5); // tests libres exclus
+    expect(remainingMinutes(45, 5)).toBe(40);
+    expect(remainingMinutes(5, 9)).toBe(0);
   });
   it('compare deux files à l’identique (cartes et ordre)', () => {
     expect(sameQueue(['a', 'b'], ['a', 'b'])).toBe(true);
@@ -151,21 +157,21 @@ describe('composition de la séance', () => {
     expect(rr).toHaveLength(all.length);
   });
 
-  it('prend toutes les dues (aucun plafond) et seulement elles, la plus ancienne échéance d’abord', () => {
+  it('prend les dues, la plus ancienne échéance d’abord, dans le temps restant', () => {
     const states = new Map<string, ReviewState>([
       [calcul[0]!.cardId, st(calcul[0]!.cardId, '2026-10-30')],
       [calcul[1]!.cardId, st(calcul[1]!.cardId, '2026-10-20')],
       [anglais[0]!.cardId, st(anglais[0]!.cardId, '2026-10-29')],
       [eco[0]!.cardId, st(eco[0]!.cardId, '2026-11-05')], // pas encore due
     ]);
-    const p = planReview(all, states, D, 0);
+    const p = planDay(all, states, D, day(3));
     expect(p.due).toEqual([calcul[1]!.cardId, anglais[0]!.cardId, calcul[0]!.cardId]);
     expect(p.fresh).toEqual([]);
     expect(p.nextDueDay).toBe('2026-11-05');
   });
 
-  it('répartit le plafond de nouvelles cartes entre les matières', () => {
-    const p = planReview(all, new Map(), D, 3);
+  it('répartit les nouvelles cartes entre les matières', () => {
+    const p = planDay(all, new Map(), D, day(3));
     const byId = new Map(all.map((m) => [m.cardId, m.matiere]));
     expect(p.fresh.map((id) => byId.get(id))).toEqual(['Calcul', 'Anglais', 'Économie']);
     expect(p.freshAvailable).toBe(8);
@@ -176,7 +182,7 @@ describe('composition de la séance', () => {
     const states = new Map<string, ReviewState>(
       [...calcul, anglais[0]!, eco[0]!].map((m) => [m.cardId, st(m.cardId, '2026-10-01')] as const),
     );
-    const p = planReview(all, states, D, 0);
+    const p = planDay(all, states, D, day(60));
     const byId = new Map(all.map((m) => [m.cardId, m.matiere]));
     expect(new Set(p.due.map((id) => byId.get(id)))).toEqual(new Set(['Calcul', 'Anglais', 'Économie']));
     expect(p.due.slice(0, 3).map((id) => byId.get(id))).toEqual(['Calcul', 'Anglais', 'Économie']);
@@ -184,7 +190,7 @@ describe('composition de la séance', () => {
 
   it('dues puis nouvelles, sans doublon', () => {
     const states = new Map([[anglais[1]!.cardId, st(anglais[1]!.cardId, D)]]);
-    const p = planReview([...all, ...all], states, D, 2);
+    const p = planDay([...all, ...all], states, D, day(3));
     expect(p.queue[0]).toBe(anglais[1]!.cardId);
     expect(new Set(p.queue).size).toBe(p.queue.length);
     expect(p.queue).toHaveLength(3);

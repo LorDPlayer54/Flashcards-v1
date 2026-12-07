@@ -79,30 +79,32 @@ describe('formulaire : validation et contenu', () => {
       const r = contentFromForm(formFromCard(c), c);
       expect(r.ok).toBe(true);
       if (!r.ok) continue;
-      expect(r.majorChange).toBe(false);
+      expect(r.change).toBe('none');
       expect(contentChanged(c, r.content)).toBe(false);
       expect(r.content.rawQuestion).toBe(c.rawQuestion);
       expect(r.content.reponse).toBe(c.reponse);
     }
   });
 
-  it('modification majeure (question, propositions, bonne réponse, réponse) détectée ; classement et explication : non', async () => {
+  it('v1.3 (lot B) : modification classée automatiquement ; classement et explication sans effet', async () => {
     const { qcm, open } = await library();
-    const major = (c: Card, over: Partial<CardForm>) => {
+    const kind = (c: Card, over: Partial<CardForm>) => {
       const r = contentFromForm({ ...formFromCard(c), ...over }, c);
       if (!r.ok) throw new Error(JSON.stringify(r.errors));
-      return r.majorChange;
+      return r.change;
     };
-    expect(major(open, { theme: 'Nombres', notion: '', explication: 'Autre', difficulte: 'Difficile', typePedagogique: 'Méthode' })).toBe(false);
-    expect(major(open, { question: 'Simplifier 6/8 (forme irréductible).' })).toBe(true);
-    expect(major(open, { reponse: '0,75' })).toBe(true);
-    expect(major(qcm, { correctIndex: 3 })).toBe(true);
+    expect(kind(open, { theme: 'Nombres', notion: '', explication: 'Autre', difficulte: 'Difficile', typePedagogique: 'Méthode' })).toBe('none');
+    expect(kind(open, { question: 'Simplifier 6/8 (forme irréductible).' })).toBe('reworded');
+    expect(kind(open, { reponse: '0,75' })).toBe('reworded'); // réponse corrigée : vérification
+    expect(kind(open, { question: 'Simplifier 9/12.', reponse: '3/4' })).toBe('different'); // autre calcul, même résultat
+    expect(kind(open, { question: 'Simplifier 10/15.', reponse: '2/3' })).toBe('different');
+    expect(kind(qcm, { correctIndex: 3 })).toBe('reworded');
     const opts = formFromCard(qcm).options.slice();
     opts[1] = '3/6';
-    expect(major(qcm, { options: opts })).toBe(true);
-    expect(major(qcm, { explication: 'Réduire au même dénominateur.' })).toBe(false);
-    // Changement de format : ouverte → QCM
-    expect(major(open, { formatQuestion: 'mcq', question: 'Simplifier 6/8.', options: ['3/4', '2/3', '', '', ''], correctIndex: 0 })).toBe(true);
+    expect(kind(qcm, { options: opts })).toBe('reworded');
+    expect(kind(qcm, { explication: 'Réduire au même dénominateur.' })).toBe('none');
+    // Changement de format : ouverte → QCM, même énoncé et même réponse : vérification
+    expect(kind(open, { formatQuestion: 'mcq', question: 'Simplifier 6/8.', options: ['3/4', '2/3', '', '', ''], correctIndex: 0 })).toBe('reworded');
   });
 });
 
@@ -130,16 +132,17 @@ describe('enregistrement', () => {
     expect(await repo.loadAllMeta(db)).toHaveLength(5);
   });
 
-  it('modification : identité, provenance et historique conservés ; mémorisation conservée ou réinitialisée au choix', async () => {
+  it('modification : identité, provenance et historique conservés ; effet sur la mémorisation décidé automatiquement (lot B)', async () => {
     const { db, open, qcm } = await library();
     const state = applyRating(undefined, open.cardId, 'good', D, NOW);
     await db.put('reviewStates', state);
     await db.put('reviewStates', applyRating(undefined, qcm.cardId, 'easy', D, NOW));
     await db.put('reviewLog', { logId: 'l1', cardId: open.cardId, sessionId: 's', at: NOW, day: D, rating: 'good', repeat: false, intervalDays: 3, dueDay: '2026-11-05' });
 
+    // Réponse corrigée et thème changé : correction, la carte revient le lendemain pour vérification, échéance inchangée
     const r = contentFromForm({ ...formFromCard(open), reponse: '0,75', theme: 'Nombres' }, open);
     if (!r.ok) throw new Error();
-    const kept = await repo.updateCard(db, { cardId: open.cardId, expectedUpdatedAt: open.updatedAt, content: r.content, resetReview: false, now: '2026-11-03T10:00:00.000Z' });
+    const kept = await repo.updateCard(db, { cardId: open.cardId, expectedUpdatedAt: open.updatedAt, content: r.content, now: '2026-11-03T10:00:00.000Z', today: '2026-11-03' });
     expect(kept).toMatchObject({
       cardId: open.cardId,
       collectionId: open.collectionId,
@@ -153,13 +156,16 @@ describe('enregistrement', () => {
       pathKey: pathKeyOf({ matiere: 'Calcul', theme: 'Nombres', notion: 'Simplification' }),
     });
     expect(kept.contentHash).not.toBe(open.contentHash);
-    expect(await repo.getReviewState(db, open.cardId)).toEqual(state);
+    expect(kept.historyFrom).toBeUndefined();
+    expect(await repo.getReviewState(db, open.cardId)).toEqual(state.dueDay > '2026-11-04' ? { ...state, checkDay: '2026-11-04' } : state);
 
-    const r2 = contentFromForm({ ...formFromCard(qcm), correctIndex: 1 }, qcm);
+    // Question entièrement différente : la carte repart comme nouvelle, son historique est conservé
+    const r2 = contentFromForm({ ...formFromCard(qcm), question: 'Combien font 2/3 + 1/6 ?', options: ['5/6', '3/9', '1/2', '2/9', ''], correctIndex: 0 }, qcm);
     if (!r2.ok) throw new Error();
-    await repo.updateCard(db, { cardId: qcm.cardId, expectedUpdatedAt: qcm.updatedAt, content: r2.content, resetReview: true });
+    const replaced = await repo.updateCard(db, { cardId: qcm.cardId, expectedUpdatedAt: qcm.updatedAt, content: r2.content, now: '2026-11-03T11:00:00.000Z' });
+    expect(replaced.historyFrom).toBe('2026-11-03T11:00:00.000Z');
     expect(await repo.getReviewState(db, qcm.cardId)).toBeUndefined();
-    expect(await db.getAll('reviewLog')).toHaveLength(1); // l'historique n'est jamais modifié
+    expect(await db.getAll('reviewLog')).toHaveLength(1); // l'historique est conservé
     expect(await repo.loadAllMeta(db)).toHaveLength(2);
   });
 
@@ -168,13 +174,13 @@ describe('enregistrement', () => {
     const r = contentFromForm({ ...formFromCard(open), explication: 'Version A' }, open);
     const r2 = contentFromForm({ ...formFromCard(open), explication: 'Version B' }, open);
     if (!r.ok || !r2.ok) throw new Error();
-    await repo.updateCard(db, { cardId: open.cardId, expectedUpdatedAt: open.updatedAt, content: r.content, resetReview: false, now: '2026-11-03T10:00:00.000Z' });
-    await expect(repo.updateCard(db, { cardId: open.cardId, expectedUpdatedAt: open.updatedAt, content: r2.content, resetReview: false })).rejects.toBeInstanceOf(
+    await repo.updateCard(db, { cardId: open.cardId, expectedUpdatedAt: open.updatedAt, content: r.content, now: '2026-11-03T10:00:00.000Z' });
+    await expect(repo.updateCard(db, { cardId: open.cardId, expectedUpdatedAt: open.updatedAt, content: r2.content })).rejects.toBeInstanceOf(
       repo.CardConflictError,
     );
     expect((await repo.getCard(db, open.cardId))!.explication).toBe('Version A');
     await repo.deleteCard(db, open.cardId);
-    await expect(repo.updateCard(db, { cardId: open.cardId, expectedUpdatedAt: open.updatedAt, content: r2.content, resetReview: false })).rejects.toThrow(/supprimée/);
+    await expect(repo.updateCard(db, { cardId: open.cardId, expectedUpdatedAt: open.updatedAt, content: r2.content })).rejects.toThrow(/supprimée/);
     expect(await repo.getCard(db, open.cardId)).toBeUndefined();
   });
 
@@ -183,11 +189,11 @@ describe('enregistrement', () => {
     const same = contentFromForm(formFromCard(qcm), qcm);
     const edited = contentFromForm({ ...formFromCard(open), reponse: '0,75' }, open);
     if (!same.ok || !edited.ok) throw new Error();
-    await repo.updateCard(db, { cardId: qcm.cardId, expectedUpdatedAt: qcm.updatedAt, content: same.content, resetReview: false });
-    await repo.updateCard(db, { cardId: open.cardId, expectedUpdatedAt: open.updatedAt, content: edited.content, resetReview: false });
+    await repo.updateCard(db, { cardId: qcm.cardId, expectedUpdatedAt: qcm.updatedAt, content: same.content });
+    await repo.updateCard(db, { cardId: open.cardId, expectedUpdatedAt: open.updatedAt, content: edited.content });
     const re = await repo.commitImport(db, { kind: 'existing', collectionId }, 'calcul.csv', buildCards(rows, M, {}).drafts, NOW);
     expect(re).toMatchObject({ added: 0, updated: 1, unchanged: 1 });
     expect(re.plan.toUpdate[0]!.existing.cardId).toBe(open.cardId);
-    expect(re.plan.toUpdate[0]!.majorChange).toBe(true);
+    expect(re.plan.toUpdate[0]!.change).toBe('reworded'); // version du fichier : réponse d'origine, vérification
   });
 });

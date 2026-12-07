@@ -1,11 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
 import { useDataReplaced, type ReplacePhase } from '../backup/channel';
 import { applyUpdate, usePwa } from '../pwa/register';
-import { AppProvider } from './AppContext';
+import { AppProvider, useApp } from './AppContext';
 import { BottomNav, errorMessage } from './components/common';
 import { useRoute } from './router';
 import { CardDetail } from './screens/CardDetail';
 import { CardEdit } from './screens/CardEdit';
+import { CardManager } from './screens/CardManager';
+import { DailyTimeQuestion } from './screens/DailyTime';
 import { Home } from './screens/Home';
 import { Import } from './screens/Import';
 import { Labels } from './screens/Labels';
@@ -128,15 +130,28 @@ function SystemBanners({ inTest }: { inTest: boolean }) {
 
 function Screen() {
   const route = useRoute();
+  const { dailyMinutes, setDailyMinutes } = useApp();
   const [a, b, c] = route.path;
   let screen;
   let showNav = true;
 
+  // v1.3 : temps de révision par jour demandé avant tout le reste (restauration d'une sauvegarde exceptée)
+  if (dailyMinutes === null && a !== 'restore') {
+    return (
+      <div className="app">
+        <GlobalErrorBanner />
+        <main>
+          <DailyTimeQuestion onSave={setDailyMinutes} />
+        </main>
+      </div>
+    );
+  }
   if (!a) screen = <Home />;
   else if (a === 'library') screen = <Library route={route} key={route.query.get('n') ?? 'root'} />;
   else if (a === 'card' && b === 'new') screen = <CardEdit nodeId={route.query.get('n') ?? undefined} key={`new-${route.query.toString()}`} />;
   else if (a === 'card' && b && c === 'edit') screen = <CardEdit cardId={b} key={`edit-${b}`} />;
   else if (a === 'card' && b) screen = <CardDetail cardId={b} key={b} />;
+  else if (a === 'cards') screen = <CardManager route={route} key={route.query.toString()} />;
   else if (a === 'search') screen = <Search />;
   else if (a === 'import') screen = <Import />;
   else if (a === 'more') screen = <More route={route} />;

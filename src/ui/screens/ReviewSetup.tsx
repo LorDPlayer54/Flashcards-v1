@@ -1,11 +1,14 @@
 // « Réviser » (lot 2, v1.1.0) : deux parcours sur une même progression de mémorisation.
 //  - Révision du jour (par défaut) : tout le programme étudié, sans sélection.
 //  - Révision personnalisée : un ou plusieurs niveaux choisis parmi le programme étudié, toutes matières confondues.
-// Dans les deux cas, l'algorithme existant (planReview) choisit les cartes : dues et nouvelles dans la limite du quota
-// commun. Le programme étudié ne fait que restreindre les cartes candidates (src/program/studied.ts).
+// Dans les deux cas, l'algorithme (planDay, v1.3) choisit les cartes dans le temps de révision restant du jour, commun
+// aux deux parcours. Le programme étudié ne fait que restreindre les cartes candidates (src/program/studied.ts).
+// v1.3 : une fois le temps du jour fait, l'écran l'indique et ne propose pas de continuer ; le test libre reste ouvert.
+import { DayDone } from '../components/DayDone';
 import { useMemo, useState } from 'react';
 import type { ScopeSpec } from '../../domain/types';
-import { planReview, splitDue } from '../../review/queue';
+import { formatMinutes } from '../../review/dailyTime';
+import { planDay, splitDue } from '../../review/queue';
 import { localDay } from '../../review/schedule';
 import { getInProgressSessions, startReviewSession } from '../../storage/repo';
 import { buildTaxonomy, ROOT_ID } from '../../taxonomy/tree';
@@ -15,6 +18,7 @@ import { confirmReplace, ErrorNotice, errorMessage, Icon, TopBar } from '../comp
 import { ScopePicker } from '../components/ScopePicker';
 import { href, libraryHref, navigate, type Route } from '../router';
 import { formatDay, useReviewData } from '../useReview';
+import { Mark } from '../../theme/SeasonArt';
 
 type Mode = 'daily' | 'custom';
 const DAILY_LABEL = 'Programme étudié';
@@ -50,8 +54,7 @@ export function ReviewSetup({ route }: { route: Route }) {
   const scopeLabel = mode === 'daily' ? DAILY_LABEL : scope ? scopeLabelOf(scope, studiedTax) : '';
 
   const scoped = useMemo(() => (scope ? (mode === 'daily' ? studied : resolveScope(scope, studiedTax, studied)) : []), [scope, mode, studied, studiedTax]);
-  const remaining = data ? data.newRemaining : 0;
-  const plan = useMemo(() => (data ? planReview(scoped, data.states, data.today, remaining) : null), [data, scoped, remaining]);
+  const plan = useMemo(() => (data ? planDay(scoped, data.states, data.today, data.ctx) : null), [data, scoped]);
   const split = useMemo(() => (plan && data ? splitDue(plan.due, data.states, data.today) : { overdue: 0, today: 0 }), [plan, data]);
 
   const back = requested && requested !== ROOT_ID ? libraryHref(requested) : '#/';
@@ -105,8 +108,8 @@ export function ReviewSetup({ route }: { route: Route }) {
       reload();
       setChangedNotice(
         res.status === 'empty'
-          ? 'Il ne reste plus rien à réviser dans ce périmètre (révisions ou quota utilisés entre-temps, ou changement de jour).'
-          : `La sélection a changé depuis son affichage (${res.reason}) : révisions faites ailleurs, cartes ajoutées, déplacées ou supprimées, quota de nouvelles cartes modifié ou changement de jour. Vérifiez l'aperçu actualisé puis touchez à nouveau « Commencer ».`,
+          ? "Il ne reste plus rien à réviser dans ce périmètre (révisions faites entre-temps, temps du jour atteint ou changement de jour)."
+          : `La sélection a changé depuis son affichage (${res.reason}) : révisions faites ailleurs, cartes ajoutées, déplacées ou supprimées, temps de révision modifié ou changement de jour. Vérifiez l'aperçu actualisé puis touchez à nouveau « Commencer ».`,
       );
     } catch (e) {
       setBusy(false);
@@ -134,13 +137,15 @@ export function ReviewSetup({ route }: { route: Route }) {
   }
 
   const noProgram = studiedUnits.size === 0 || studied.length === 0;
+  const dayDone = data.ctx.remaining === 0;
   const empty = !noProgram && scope !== null && plan.queue.length === 0;
+  const ahead = plan.soon.length + plan.early.length;
   const total = plan.queue.length;
   const pct = (n: number) => (total ? `${(n / total) * 100}%` : '0%');
 
   return (
     <div className="page review-setup">
-      <TopBar title="Réviser" back={back} backLabel={requested && requested !== ROOT_ID ? 'Bibliothèque' : 'Accueil'} lead="Retrouvez vos cartes au bon moment, selon les notions que vous avez étudiées." />
+      <TopBar title="Réviser" back={back} backLabel={requested && requested !== ROOT_ID ? 'Bibliothèque' : 'Accueil'} lead="Retrouvez vos cartes au bon moment, selon les notions que vous avez étudiées." art={['cookie', 'cane']} />
       {changedNotice && (
         <p className="notice" role="status">
           {changedNotice}
@@ -168,6 +173,7 @@ export function ReviewSetup({ route }: { route: Route }) {
             <span className="mode-icon" aria-hidden="true">
               <Icon name={m === 'daily' ? 'review' : 'stats'} />
             </span>
+            <Mark name={m === 'daily' ? 'choc' : 'biscuit'} className="mode-mark" />
             <span className="mode-title">{title}</span>
             <span className="mode-sub">{sub}</span>
           </button>
@@ -211,8 +217,19 @@ export function ReviewSetup({ route }: { route: Route }) {
 
           {scope && (
             <section className="session-section">
-              <h2 className="section-diamond">Votre séance</h2>
-              {empty ? (
+              <h2 className="section-diamond">
+                Votre séance
+                <Mark name="cookie" className="title-mark small" />
+              </h2>
+              {dayDone ? (
+                <div className="card-block">
+                  <DayDone minutes={data.ctx.dailyMinutes}>
+                    <a className="btn secondary block" href={href('test/setup', { n: requested ?? undefined })}>
+                      Faire un test libre
+                    </a>
+                  </DayDone>
+                </div>
+              ) : empty ? (
                 <div className="card-block empty-state">
                   <p className="strong">{mode === 'daily' ? 'Vous êtes à jour.' : 'Aucune carte à réviser dans cette sélection.'}</p>
                   <p className="muted small">
@@ -221,7 +238,6 @@ export function ReviewSetup({ route }: { route: Route }) {
                       : scoped.length === 0
                         ? 'Ce périmètre ne contient aucune carte du programme étudié.'
                         : 'Aucune échéance à venir pour l\u2019instant.'}
-                    {remaining === 0 && plan.freshAvailable > 0 && ' Le quota de nouvelles cartes du jour est atteint.'}
                   </p>
                   <a className="btn secondary block" href={href('test/setup', { n: requested ?? undefined })}>
                     Faire un test libre
@@ -233,7 +249,9 @@ export function ReviewSetup({ route }: { route: Route }) {
                     <p className="today-total">
                       <strong>{total}</strong> {total > 1 ? 'cartes' : 'carte'}
                     </p>
-                    <p className="today-origin">{mode === 'daily' ? 'Sur tout votre programme étudié' : scopeLabel}</p>
+                    <p className="today-origin">
+                      Environ {formatMinutes(total)} · {mode === 'daily' ? 'sur tout votre programme étudié' : scopeLabel}
+                    </p>
                   </div>
                   <dl className="today-split">
                     <div>
@@ -257,19 +275,36 @@ export function ReviewSetup({ route }: { route: Route }) {
                       </dt>
                       <dd>{plan.fresh.length}</dd>
                     </div>
+                    {ahead > 0 && (
+                      <div>
+                        <dt>
+                          <span className="split-dot due" aria-hidden="true" />
+                          En avance
+                        </dt>
+                        <dd>{ahead}</dd>
+                      </div>
+                    )}
                   </dl>
                   <div className="split-bar" aria-hidden="true">
                     {split.overdue > 0 && <span className="overdue" style={{ width: pct(split.overdue) }} />}
                     {split.today > 0 && <span className="due" style={{ width: pct(split.today) }} />}
                     {plan.fresh.length > 0 && <span className="fresh" style={{ width: pct(plan.fresh.length) }} />}
+                    {ahead > 0 && <span className="due" style={{ width: pct(ahead) }} />}
                   </div>
+                  {plan.early.length > 0 && (
+                    <p className="notice small">
+                      Toutes les cartes de ce périmètre sont déjà en cours d'apprentissage : la séance revoit en avance celles qui approchent de leur
+                      date. Ajoutez des notions à votre programme étudié ou de nouvelles cartes pour continuer à découvrir.
+                    </p>
+                  )}
                   {startError && <ErrorNotice message={startError} />}
                   <button type="button" className="btn primary block start-review" disabled={busy} onClick={() => void start()}>
                     {busy ? 'Préparation…' : `Commencer la révision (${total})`}
                     <Icon name="arrow" />
                   </button>
                   <p className="muted small quota-line">
-                    Nouvelles cartes du jour : {remaining} sur {data.newPerDay} encore disponibles.
+                    Temps de révision du jour : {formatMinutes(data.ctx.dailyMinutes)}
+                    {data.ctx.remaining < data.ctx.dailyMinutes ? `, dont ${formatMinutes(data.ctx.remaining)} restantes.` : '.'}
                   </p>
                 </div>
               )}

@@ -3,7 +3,7 @@
 // étudié », liste des matières avec monogrammes. Niveaux : consultation hiérarchique, deux actions principales
 // (Lancer un test, Réviser) et les autres actions existantes dans « Plus d'actions ». Aucune case « étudié » ici.
 import { useEffect, useMemo, useState } from 'react';
-import { planReview } from '../../review/queue';
+import { planDay } from '../../review/queue';
 import { nodeProgress } from '../../program/studied';
 import type { Card } from '../../domain/types';
 import { getCards } from '../../storage/repo';
@@ -15,6 +15,7 @@ import { monogramsFor } from '../monogram';
 import { href, libraryHref, navigate, type Route } from '../router';
 import { useReviewData } from '../useReview';
 import { presetSearch } from './Search';
+import { Mark, ROW_MARKS, subjectMark } from '../../theme/SeasonArt';
 
 const PAGE = 30;
 
@@ -31,7 +32,6 @@ export function Library({ route }: { route: Route }) {
   const nodeId = route.query.get('n') ?? ROOT_ID;
   const node = tax.byId.get(nodeId);
   const [query, setQuery] = useState('');
-  const [menuOpen, setMenuOpen] = useState(false);
 
   const review = useReviewData();
   const reviewCount = useMemo(() => {
@@ -39,8 +39,9 @@ export function Library({ route }: { route: Route }) {
     if (!d || !node) return null;
     // v1.1.0 : la révision programmée ne porte que sur le programme étudié
     const scoped = node.id === ROOT_ID ? studied : studied.filter((m) => tax.pathOf.get(m.cardId)?.includes(node.id));
-    const p = planReview(scoped, d.states, d.today, d.newRemaining);
-    return { due: p.due.length, fresh: p.fresh.length };
+    // v1.3 : cartes que la séance de ce niveau retiendrait dans le temps restant du jour
+    const p = planDay(scoped, d.states, d.today, d.ctx);
+    return { due: p.due.length + p.soon.length + p.early.length, fresh: p.fresh.length };
   }, [review.data, node, studied, tax]);
   const program = useMemo(() => (node ? nodeProgress(tax, node.id, studiedUnits) : null), [tax, node, studiedUnits]);
   const monos = useMemo(() => monogramsFor(tax.root.children.map((c) => c.label)), [tax]);
@@ -54,7 +55,6 @@ export function Library({ route }: { route: Route }) {
   useEffect(() => {
     setShown(PAGE);
     setCards([]);
-    setMenuOpen(false);
   }, [nodeId]);
   useEffect(() => {
     let alive = true;
@@ -88,44 +88,60 @@ export function Library({ route }: { route: Route }) {
     navigate('search');
   };
 
+  // Retours d'essai du 7 décembre 2026 : actions toujours visibles, en tuiles larges au doigt (plus de menu replié)
   const menu = (
-    <div className="more-actions">
-      <button type="button" className="btn ghost small more-toggle" aria-expanded={menuOpen} aria-controls="level-actions" onClick={() => setMenuOpen((o) => !o)}>
-        Plus d'actions
-        <svg className="chev-icon" viewBox="0 0 24 24" aria-hidden="true">
-          <path d="M6 9l6 6 6-6" />
-        </svg>
-      </button>
-      <div id="level-actions" className="head-links" hidden={!menuOpen}>
-        <a className="menu-row" href={href('stats', { n: nOrUndef })}>
-          Statistiques
+    <nav className="level-actions" aria-label={isRoot ? 'Outils de la bibliothèque' : `Outils pour ${node.label}`}>
+      <p className="level-actions-title">{isRoot ? 'Outils' : 'Autres actions'}</p>
+      <div className="action-tiles">
+        <a className="action-tile" href={href('stats', { n: nOrUndef })}>
+          <span className="action-ico" aria-hidden="true">
+            <Icon name="stats" />
+          </span>
+          <span>Statistiques</span>
         </a>
-        <a className="menu-row" href={href('card/new', { n: nOrUndef })}>
-          Ajouter une carte
+        <a className="action-tile" href={href('card/new', { n: nOrUndef })}>
+          <span className="action-ico" aria-hidden="true">
+            <Icon name="edit" />
+          </span>
+          <span>Ajouter une carte</span>
         </a>
         {node.children.length > 1 && (
-          <a className="menu-row" href={href('labels', { n: node.id })}>
-            Fusionner des libellés
+          <a className="action-tile" href={href('labels', { n: node.id })}>
+            <span className="action-ico" aria-hidden="true">
+              <Icon name="merge" />
+            </span>
+            <span>Fusionner des libellés</span>
           </a>
         )}
         {program && !isRoot && (
-          <a className="menu-row program-summary" href={href('program', { n: node.id })}>
-            Mon programme étudié : {program.studiedUnits} notion{program.studiedUnits > 1 ? 's' : ''} sur {program.totalUnits}
+          <a className="action-tile" href={href('program', { n: node.id })}>
+            <span className="action-ico" aria-hidden="true">
+              <Icon name="book" />
+            </span>
+            <span>
+              Programme étudié
+              <small>
+                {program.studiedUnits} notion{program.studiedUnits > 1 ? 's' : ''} sur {program.totalUnits}
+              </small>
+            </span>
           </a>
         )}
         {isRoot && (
-          <a className="menu-row" href={href('import')}>
-            Importer d'autres fichiers CSV
+          <a className="action-tile" href={href('import')}>
+            <span className="action-ico" aria-hidden="true">
+              <Icon name="import" />
+            </span>
+            <span>Importer des CSV</span>
           </a>
         )}
       </div>
-    </div>
+    </nav>
   );
 
   return (
     <div className="page library">
       {isRoot ? (
-        <TopBar eyebrow="Flashcard" title="Bibliothèque" lead="Retrouvez vos matières et explorez vos cartes." />
+        <TopBar eyebrow="Flashcard" title="Bibliothèque" lead="Retrouvez vos matières et explorez vos cartes." art={['macaron', 'biscuit']} />
       ) : (
         <div className="top-row">
           <a className="back-link" href={libraryHref(parent!.id)}>
@@ -171,6 +187,7 @@ export function Library({ route }: { route: Route }) {
                 onKeyDown={(e) => e.key === 'Enter' && query.trim() && searchCards()}
                 aria-label="Rechercher une matière ou une carte"
               />
+              {!query && <Mark name="cane" className="field-mark" />}
               {query && (
                 <button type="button" className="search-clear" onClick={() => setQuery('')} aria-label="Effacer la recherche">
                   ×
@@ -196,6 +213,7 @@ export function Library({ route }: { route: Route }) {
                       : 'Indiquer les notions vues en cours'}
                   </span>
                 </span>
+                <Mark name="cookie" className="row-mark program-mark" />
                 <Icon name="chevron" />
               </a>
             )}
@@ -220,6 +238,8 @@ export function Library({ route }: { route: Route }) {
                         <span className="row-title">{c.label}</span>
                         <span className="row-sub">{childSummary(c)}</span>
                       </span>
+                      {/* Lot E : 10 icônes distinctes attribuées dans l'ordre de la bibliothèque (pas selon le nom) */}
+                      <Mark name={subjectMark(tax.root.children.indexOf(c))} className="row-mark" />
                       <Icon name="chevron" className="chev" />
                     </a>
                   </li>
@@ -265,13 +285,14 @@ export function Library({ route }: { route: Route }) {
                 <span className="muted small">{plural(node.children.length, 'élément', 'éléments')}</span>
               </div>
               <ul className="list">
-                {node.children.map((c) => (
+                {node.children.map((c, i) => (
                   <li key={c.id}>
                     <a className="list-row" href={libraryHref(c.id)}>
                       <span className="row-main">
                         <span className="row-title">{c.label}</span>
                         <span className="row-sub">{childSummary(c)}</span>
                       </span>
+                      <Mark name={ROW_MARKS[i % ROW_MARKS.length]!} className="row-mark" />
                       <Icon name="chevron" className="chev" />
                     </a>
                   </li>

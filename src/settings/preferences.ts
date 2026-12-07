@@ -55,10 +55,25 @@ export const THEME_COLORS = { light: '#f8f7f3', dark: '#171f1c' } as const;
  * (prefers-color-scheme) ; en mode forcé, les deux balises prennent la couleur du thème choisi.
  */
 function applyThemeColor(theme: ThemePref, doc: Document): void {
+  // Lot E : pendant un habillage saisonnier (data-season), la barre prend le fond de la palette saisonnière
+  const season = doc.documentElement?.dataset.season;
+  const colors = (season && SEASON_THEME_COLORS[season]) || THEME_COLORS;
   doc.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]').forEach((m) => {
     const scheme = (m.media ?? '').includes('dark') ? 'dark' : 'light';
-    m.content = THEME_COLORS[theme === 'system' ? scheme : theme];
+    m.content = colors[theme === 'system' ? scheme : theme];
   });
+}
+
+/** Lot E : fond de chaque palette saisonnière (theme/seasons.css, --bg), pour la barre du navigateur. */
+export const SEASON_THEME_COLORS: Record<string, { light: string; dark: string }> = {
+  noel: { light: '#fbf7f1', dark: '#19151e' },
+  reveillon: { light: '#f9f8f6', dark: '#101827' },
+};
+
+/** Lot E : recalcule la couleur de la barre après un changement de saison (préférence d'apparence inchangée). */
+export function refreshThemeColor(doc: Document = document): void {
+  const t = doc.documentElement.dataset.theme;
+  applyThemeColor(t === 'light' || t === 'dark' ? t : 'system', doc);
 }
 
 /** Applique le thème et la taille du texte à la page (attributs lus par la feuille de style). */

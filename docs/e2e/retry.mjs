@@ -55,8 +55,10 @@ console.log('after delete url', page.url().slice(page.url().indexOf('#')));
 await page.goto(base + '#/'); await page.waitForSelector('.today-card');
 console.log('HOME', (await page.locator('.today-card').innerText()).replace(/\n/g,' '));
 // Export
-await page.goto(base + '#/more?p=backup'); await page.waitForSelector('#backup-name');
-const [dl] = await Promise.all([page.waitForEvent('download'), page.click('text=Télécharger ma sauvegarde')]);
+await page.goto(base + '#/more?p=backup'); await page.waitForSelector('#backup-state');
+// v1.3 (lot C) : sans le choix d'emplacement de Chrome (non pilotable ici), la sauvegarde est téléchargée
+await page.evaluate(() => { window.showSaveFilePicker = undefined; });
+const [dl] = await Promise.all([page.waitForEvent('download'), page.click('button:has-text("Sauvegarder mes données")')]);
 const p = await dl.path(); const j = JSON.parse(require_fs().readFileSync(p,'utf8'));
 console.log('EXPORT', dl.suggestedFilename(), j.format, j.version, JSON.stringify(j.counts));
 function require_fs(){ return createRequire(import.meta.url)('fs'); }
