@@ -180,3 +180,36 @@ describe('symboles significatifs', () => {
     expect(classifyChange(mcq('Variation du PIB de la France en 2009 ?', pib, 1), mcq('Variation du PIB de la France en 2009 ?', pib, 0))).toBe('reworded');
   });
 });
+
+// 12 décembre 2026 (demande d'Al) : une carte dont seule la mise en forme change reste la même carte, sans vérification.
+describe('mise en forme seule', () => {
+  const same: [string, MemoryContent, MemoryContent][] = [
+    ['négation soulignée dans la question', open('Quel acte n’a pas été publié au Journal officiel ?', 'Le décret du 3 mai.'), open('Quel acte n’a ++pas++ été publié au Journal officiel ?', 'Le décret du 3 mai.')],
+    ['résultat en gras dans la réponse', open('Combien font 15 % de 80 ?', '12.'), open('Combien font 15 % de 80 ?', '**12**.')],
+    ['consigne en italique', open('Choose the correct option: She ___ to school.', 'goes'), open('*Choose the correct option:* She ___ to school.', 'goes')],
+    ['gras et italique combinés', open('Qui nomme le préfet ?', 'Le président de la République.'), open('Qui ***nomme*** le préfet ?', 'Le **président** de la *République*.')],
+    ['réponse mise en liste à puces', open('Citez les trois pouvoirs.', 'Législatif, exécutif, judiciaire.'), open('Citez les trois pouvoirs.', '- législatif ;\n- exécutif ;\n- judiciaire.')],
+    ['réponse mise en liste numérotée', open('Citez les trois pouvoirs.', 'Législatif, exécutif, judiciaire.'), open('Citez les trois pouvoirs.', '1. Législatif ;\n2. exécutif ;\n3. judiciaire.')],
+    ['QCM : énoncé souligné et option en gras', mcq('Quel est le résultat ?', ['8', '12', '15'], 1), mcq('Quel est le ++résultat++ ?', ['8', '**12**', '15'], 1)],
+    ['formule mise en gras', open('Que vaut \\(x^2\\) pour x = 3 ?', '9.'), open('Que vaut **\\(x^2\\)** pour x = 3 ?', '**9**.')],
+  ];
+  for (const [label, before, after] of same) {
+    it(`${label} : aucun changement`, () => expect(classifyChange(before, after)).toBe('none'));
+  }
+
+  it('un vrai changement reste vu, même mis en forme', () => {
+    // Négation retirée en même temps que le souligné
+    expect(classifyChange(open('Quel acte n’a pas été publié au Journal officiel ?', 'Le décret du 3 mai.'), open('Quel acte a ++été++ publié au Journal officiel ?', 'Le décret du 3 mai.'))).toBe('reworded');
+    // Nombre de la réponse remplacé
+    expect(classifyChange(open('Combien font 15 % de 80 ?', '12.'), open('Combien font 15 % de 80 ?', '**13**.'))).not.toBe('none');
+    // Multiplication écrite avec un astérisque : toujours un opérateur
+    expect(classifyChange(open('Calculez 3*4.', '12.'), open('Calculez 3*5.', '15.'))).not.toBe('none');
+    expect(tokens('3*4')).toEqual(tokens('3 × 4'));
+  });
+
+  it('des marqueurs sans partenaire restent du texte', () => {
+    // « ** » seul n'est pas une mise en forme : il compte comme avant
+    expect(classifyChange(open('Que vaut a ** b ?', 'Le produit.'), open('Que vaut a ** b ?', 'Le produit.'))).toBe('none');
+    expect(classifyChange(open('Que vaut a + b ?', '5.'), open('Que vaut a - b ?', '5.'))).not.toBe('none');
+  });
+});

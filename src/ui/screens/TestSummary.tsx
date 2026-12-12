@@ -12,6 +12,7 @@ import { ROOT_ID } from '../../taxonomy/tree';
 import { RichText } from '../components/RichText';
 import { href, navigate } from '../router';
 import { Mark, SeasonPiece } from '../../theme/SeasonArt';
+import { plainText } from '../../domain/text';
 
 export function TestSummary({ sessionId }: { sessionId: string }) {
   const { db, setPendingScope, setPendingConfig, tax, metas, labelRules } = useApp();
@@ -280,7 +281,7 @@ export function TestSummary({ sessionId }: { sessionId: string }) {
                 <li key={c.cardId} className="error-item">
                   <button type="button" className="list-row card-row" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : c.cardId)}>
                     <span className="row-main">
-                      <span className={expanded ? '' : 'clamp'}>{c.question}</span>
+                      <span className={expanded ? '' : 'clamp'}>{plainText(c.question)}</span>
                       <span className="row-sub">
                         {a?.kind === 'mcq'
                           ? `Votre choix : ${a.selectedOptionId}) · Bonne réponse : ${c.correctOptionId})`

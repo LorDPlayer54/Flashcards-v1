@@ -6,8 +6,8 @@ import { checkForUpdate, promptInstall, usePwa } from '../../pwa/register';
 import { backupDateLabel } from '../../backup/export';
 import { BACKUP_FILE_NAME, browserSaveEnv, finishSave, forgetBackupLocation, lastBackupOf, rememberedBackupFile, startSave, type Prepared, type SaveOutcome } from '../../backup/saveBackup';
 import { setSetting } from '../../storage/repo';
-import { formatMinutes } from '../../review/dailyTime';
-import { DailyTimePicker } from './DailyTime';
+import { DailyTimePicker, minutesLabel } from './DailyTime';
+import { AiCards } from './AiCards';
 import { CORRECTION_PREF_KEY, loadCorrectionPref } from '../../settings/preferences';
 import type { CorrectionMode } from '../../domain/types';
 import { useApp } from '../AppContext';
@@ -24,8 +24,8 @@ interface StorageInfo {
 }
 
 // v1.3 : la page « quota » (nouvelles cartes par jour) devient « time » (temps de révision par jour)
-type Page = 'home' | 'time' | 'appearance' | 'testing' | 'import' | 'collections' | 'backup' | 'app';
-const PAGES: Page[] = ['home', 'time', 'appearance', 'testing', 'import', 'collections', 'backup', 'app'];
+type Page = 'home' | 'time' | 'appearance' | 'testing' | 'import' | 'ai' | 'collections' | 'backup' | 'app';
+const PAGES: Page[] = ['home', 'time', 'appearance', 'testing', 'import', 'ai', 'collections', 'backup', 'app'];
 const CORRECTION_LABELS: Record<CorrectionMode, string> = { immediate: 'Immédiate', end: 'À la fin' };
 const THEME_LABELS = { system: 'Auto', light: 'Clair', dark: 'Sombre' } as const;
 
@@ -35,7 +35,7 @@ const mb = (n?: number) =>
 type IconName = Parameters<typeof Icon>[0]['name'];
 
 /** Lot E : marques saisonnières des sous-pages (maquettes : Affichage macaron, Tests libres sucre d'orge…) */
-const SUB_ART: Partial<Record<string, MarkKey[]>> = { time: ['cookie'], appearance: ['macaron'], testing: ['cane'], import: ['biscuit'], collections: ['cane'], backup: ['choc'] };
+const SUB_ART: Partial<Record<string, MarkKey[]>> = { time: ['cookie'], appearance: ['macaron'], testing: ['cane'], import: ['biscuit'], ai: ['macaron'], collections: ['cane'], backup: ['choc'] };
 
 function SettingRow({ title, sub, icon, value, to, mark }: { title: string; sub: string; icon: IconName; value?: string; to: string; mark?: MarkKey }) {
   return (
@@ -147,7 +147,7 @@ export function More({ route }: { route: Route }) {
   const saveTime = async (n: number) => {
     try {
       await setDailyMinutes(n);
-      setTimeStatus(`Enregistré : ${formatMinutes(n)} de révision par jour.`);
+      setTimeStatus(`Enregistré : ${minutesLabel(n)} de révision par jour.`);
     } catch (e) {
       setTimeStatus(`Réglage non enregistré : ${errorMessage(e)}`);
     }
@@ -336,6 +336,11 @@ export function More({ route }: { route: Route }) {
     );
   }
 
+  // 12 décembre 2026 (demande d'Al) : texte prêt à copier pour qu'une IA prépare des cartes au bon format
+  if (page === 'ai') {
+    return sub('Créer des cartes avec une IA', 'Une IA peut préparer vos cartes dans un fichier prêt à importer.', <AiCards />, 'Gestion des cartes');
+  }
+
   if (page === 'import') {
     const shown = recentAll ? recentFiles : recentFiles.slice(0, 3);
     return sub(
@@ -351,6 +356,16 @@ export function More({ route }: { route: Route }) {
             <span className="setting-sub">Choisir les fichiers à importer</span>
           </span>
           <span className="picker-button">Choisir</span>
+        </a>
+        <a className="compact-picker" href={href('more', { p: 'ai' })}>
+          <span className="csv-mark large" aria-hidden="true">
+            IA
+          </span>
+          <span className="setting-txt">
+            <span className="setting-title">Créer des cartes avec une IA</span>
+            <span className="setting-sub">Pas encore de fichier ? Un texte prêt à copier</span>
+          </span>
+          <span className="picker-button">Ouvrir</span>
         </a>
         <section className="more-block">
           <div className="simple-head">
@@ -574,12 +589,13 @@ export function More({ route }: { route: Route }) {
           title="Temps de révision par jour" mark="choc"
           sub="Durée de vos révisions quotidiennes"
           icon="layers"
-          value={dailyMinutes === null ? undefined : formatMinutes(dailyMinutes)}
+          value={dailyMinutes === null ? undefined : `${dailyMinutes} min`}
           to={href('more', { p: 'time' })}
         />
       </Group>
       <Group title="Gestion des cartes">
         <SettingRow title="Importer un CSV" mark="biscuit" sub="Ajouter des cartes depuis un ou plusieurs fichiers" icon="import" to={href('more', { p: 'import' })} />
+        <SettingRow title="Créer des cartes avec une IA" mark="macaron" sub="Un texte prêt à copier dans votre IA" icon="layers" to={href('more', { p: 'ai' })} />
         <SettingRow title="Créer ou modifier des cartes" mark="choc" sub="Nouvelle carte, recherche et modification" icon="edit" to={href('cards')} />
         <SettingRow title="Collections" mark="cookie" sub="Voir et supprimer des cartes ou des collections" icon="library" to={href('more', { p: 'collections' })} />
         <SettingRow title="Gérer les libellés" mark="cane" sub="Renommer ou fusionner des libellés" icon="merge" to={href('labels')} />

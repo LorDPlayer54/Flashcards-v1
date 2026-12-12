@@ -12,6 +12,7 @@ import { useApp } from '../AppContext';
 import { ErrorNotice, errorMessage, formatLabel, Icon, Monogram, plural, TopBar, useBackTo } from '../components/common';
 import { monogramsFor } from '../monogram';
 import { href, replaceHash, type Route } from '../router';
+import { plainText } from '../../domain/text';
 
 const PAGE = 30;
 /** Retour après enregistrement d'une carte ouverte depuis cet écran (stockage de l'onglet, lu une fois) */
@@ -48,9 +49,9 @@ function shortPath(tax: Taxonomy, card: Card): string {
 function CardRow({ card, path }: { card: Card; path?: string }) {
   return (
     <li>
-      <a className="list-row card-row edit-row" href={href(`card/${encodeURIComponent(card.cardId)}/edit`)} aria-label={`Modifier la carte : ${card.question}`}>
+      <a className="list-row card-row edit-row" href={href(`card/${encodeURIComponent(card.cardId)}/edit`)} aria-label={`Modifier la carte : ${plainText(card.question)}`}>
         <span className="row-main">
-          <span className="clamp">{card.question}</span>
+          <span className="clamp">{plainText(card.question)}</span>
           <span className="row-sub">
             {formatLabel(card.formatQuestion)}
             {path ? ` · ${path}` : card.difficulte ? ` · ${card.difficulte}` : ''}

@@ -1,7 +1,7 @@
 // Extraits contextuels et surlignage des termes recherchés (Recherche V1).
 // Calcul en texte brut : le rendu se fait par segments React, sans HTML injecté.
 import type { Card } from '../domain/types';
-import { searchable } from '../domain/text';
+import { plainText, searchable } from '../domain/text';
 
 export interface Segment {
   text: string;
@@ -76,11 +76,11 @@ export interface Snippet {
  */
 export function snippetFor(card: Card, terms: readonly string[], width = 110): Snippet | null {
   if (terms.length === 0) return null;
-  const q = searchable(card.question + ' ' + card.rawQuestion);
+  const q = searchable(plainText(card.question) + ' ' + plainText(card.rawQuestion));
   const missing = terms.filter((t) => !q.includes(t));
   if (missing.length === 0) return null;
   for (const f of FIELDS) {
-    const raw = (card[f.key] ?? '').replace(/\s+/g, ' ').trim();
+    const raw = plainText(card[f.key] ?? '').replace(/\s+/g, ' ').trim();
     if (!raw) continue;
     const rs = ranges(raw, missing);
     if (rs.length === 0) continue;

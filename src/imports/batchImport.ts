@@ -2,6 +2,8 @@
 // Chaque fichier est analysé avec les réglages automatiques (colonnes reconnues, destination proposée). Les fichiers sans
 // difficulté sont importés ensemble ; ceux qui demandent un choix restent à vérifier dans le parcours fichier par fichier.
 // Chaque fichier est enregistré dans sa propre transaction (commitImport) : un échec n'annule que le fichier concerné.
+// 12 décembre 2026 (demande d'Al) : la collection proposée pour chaque fichier peut être changée sur cet écran
+// (nouvelle collection ou mise à jour d'une collection existante) ; l'analyse est alors refaite.
 import type { Card } from '../domain/types';
 import type { LabelRule } from '../taxonomy/labelMerge';
 import { autoDetectMapping, validateMapping } from './columnMapping';
@@ -21,6 +23,13 @@ export interface BatchCollection {
   manual?: boolean;
 }
 
+/** Destination d'un fichier : nouvelle collection (nom proposé) ou collection existante */
+export interface BatchTarget {
+  targetKind: 'new' | 'existing';
+  existingId: string;
+  newName: string;
+}
+
 /** ready : importable en une fois ; nothing : aucun changement ; check : à vérifier dans le parcours détaillé */
 export type BatchStatus = 'ready' | 'nothing' | 'check';
 
@@ -36,6 +45,8 @@ export interface BatchEntry {
   /** Destination lisible, vide si le fichier n'a pas pu être lu */
   destination: string;
   existing: boolean;
+  /** Destination retenue (proposée ou choisie), absente si le fichier n'a pas pu être lu */
+  target?: BatchTarget;
   analysis?: AnalysisResult;
   /** Cartes écrites par l'import : nouvelles + modifiées */
   toWrite: number;
@@ -54,6 +65,8 @@ export async function planBatch(
   collections: readonly BatchCollection[],
   loadExisting: (collectionId: string) => Promise<Card[]>,
   rules: readonly LabelRule[] = [],
+  /** Destinations choisies par l'utilisateur, par position du fichier ; les autres fichiers gardent la proposition */
+  targets?: ReadonlyMap<number, BatchTarget>,
 ): Promise<BatchEntry[]> {
   const prepared = files.map((f, index) => {
     const entry: BatchEntry = { index, name: f.name, status: 'ready', reasons: [], notes: [], destination: '', existing: false, toWrite: 0 };
@@ -69,16 +82,19 @@ export async function planBatch(
     }
     const mapping = autoDetectMapping(f.parsed.headers);
     const problems = validateMapping(mapping, {});
-    const t = defaultTarget(f.name, collections, baseName(f.name));
+    const chosen = targets?.get(index);
+    const valid = chosen && (chosen.targetKind === 'new' ? chosen.newName.trim() !== '' : collections.some((c) => c.collectionId === chosen.existingId));
+    const t = valid ? chosen : defaultTarget(f.name, collections, baseName(f.name));
     const target = t.targetKind === 'existing' ? collections.find((c) => c.collectionId === t.existingId) : undefined;
     entry.existing = !!target;
+    entry.target = { targetKind: t.targetKind, existingId: t.existingId, newName: t.newName };
     entry.destination = target ? `Mise à jour de « ${target.name} »` : `Nouvelle collection « ${t.newName || f.name} »`;
     if (problems.length > 0) {
       entry.status = 'check';
       entry.reasons.push(`Colonnes à vérifier : ${problems.map((p) => p.message).join(' ')}`);
       return { entry, params: null };
     }
-    const params: AnalysisParams = { mapping, fixed: {}, ambiguousAsOpen: false, ...t };
+    const params: AnalysisParams = { mapping, fixed: {}, ambiguousAsOpen: false, targetKind: t.targetKind, existingId: t.existingId, newName: t.newName };
     for (const w of f.parsed.warnings) entry.notes.push(w);
     return { entry, params };
   });

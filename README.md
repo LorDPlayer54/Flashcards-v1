@@ -1,4 +1,15 @@
-# Flashcard : version 1.3.0
+# Flashcard : version 1.3.1
+
+## Nouveautés de la version 1.3.1
+
+- **Mise en forme des cartes** : `**gras**`, `*italique*`, `++souligné++` et listes (`- `, `1. `, second niveau avec deux espaces) dans la question, la réponse, les options, l'explication et l'astuce. Rendu sans HTML interprété ; aperçus et recherche sur le texte sans marqueurs.
+- **Mise en forme et progression** : ajouter ou retirer du gras, de l'italique, du souligné ou une liste ne change pas une carte ; sa progression est gardée.
+- **Temps de révision** : propositions en minutes (15, 30, 45, 60 min) ; « Autre durée » ouvre un champ en minutes entre un bouton − et un bouton + ; minutes jusqu'à la confirmation.
+- **Import de plusieurs fichiers** : la collection de chaque fichier peut être changée sur l'écran d'import (nouvelle collection ou mise à jour d'une collection existante).
+- **Créer des cartes avec une IA** (Plus) : texte prêt à copier (`src/guide/aiPrompt.ts`) qui décrit à une IA le format CSV lu par l'import ; son exemple est importé par un test avec le vrai code d'import (`src/guide/aiPrompt.test.ts`).
+- **Correction** : texte des propositions de QCM lisible sur la fiche d'une carte pendant Noël, en mode sombre.
+
+Base de données, format de sauvegarde, format CSV et algorithme inchangés par rapport à la 1.3.0.
 
 ## Nouveautés de la version 1.3.0
 
@@ -6,7 +17,7 @@
 - **Mémorisation** : rappels plus espacés pour les cartes bien sues, réussite tardive mieux prise en compte, notions nouvelles proposées d'abord, accélération des cartes d'une notion déjà maîtrisée. L'historique des révisions est rattaché à la notion de chaque carte, y compris l'historique antérieur à la mise à jour. Les tests libres alimentent la mémorisation en tenant compte de la maîtrise de la notion.
 - **Cartes modifiées ou réimportées** : l'application décide seule, sans question. Une correction légère ne change rien à la progression ; une question reformulée revient le lendemain pour vérification ; une question entièrement différente repart comme nouvelle carte.
 - **Gestion des cartes** (Plus) : « Importer un CSV », « Créer ou modifier des cartes », « Collections » et « Gérer les libellés ». Le nouvel écran « Créer ou modifier des cartes » propose la création d'une carte, la recherche par mot-clé et le parcours Matière › Thème › Leçon › Notion ; une carte s'ouvre directement en modification, et le classement se choisit parmi les libellés existants ou avec « Nouveau libellé… ». Après l'enregistrement, l'écran revient au même niveau ou à la même recherche. La modification depuis la fiche d'une carte est conservée.
-- **Import de plusieurs fichiers en une fois** : tous les fichiers sont analysés puis importés ensemble ; un fichier déjà importé met à jour sa collection, sans suppression. Un fichier qui demande un choix est proposé ensuite, un par un.
+- **Import de plusieurs fichiers en une fois** : tous les fichiers sont analysés puis importés ensemble ; un fichier déjà importé met à jour sa collection, sans suppression Un fichier qui demande un choix est proposé ensuite, un par un.
 - **Sauvegarde unique** : un bouton « Sauvegarder mes données », un fichier `flashcards-sauvegarde.json` remplacé à chaque fois, daté en tête. Chrome : emplacement choisi une fois (« Changer l'emplacement » pour en changer) ; iPhone : « Enregistrer dans Fichiers » ; ailleurs, téléchargement. Résultat affiché en une ligne. Confirmation demandée si la nouvelle sauvegarde contient nettement moins de données ; copie distincte possible avant une restauration.
 - **Interface** : Réglages, Collections (suppression par collection), Recherche et Libellés alignés sur les maquettes ; bouton Retour encadré qui ramène à l'écran d'origine ; outils de la bibliothèque en tuiles ; chevrons de dépliage communs ; réglage système « Réduire les animations » respecté.
 - **Thèmes saisonniers** : Noël gourmand du 1er au 29 décembre 2026, Réveillon les 30 et 31 décembre 2026, retour au thème par défaut le 1er janvier 2027, sans reconduction automatique. Couche visuelle uniquement, préférence Auto / Clair / Sombre conservée.
@@ -446,6 +457,7 @@ Choix notables :
 - Un import s'écrit en une seule transaction, qui refait la comparaison avec la collection sur l'état réel de la base : en cas d'erreur, rien n'est modifié.
 - Un test libre n'écrit que dans `sessions` : il ne touchera jamais aux échéances du lot 2.
 - Aucun HTML de carte n'est interprété. Les formules LaTeX explicites `\( … \)`, `\[ … \]`, `$$ … $$` sont rendues par KaTeX (`trust: false`). Le `$` simple est volontairement ignoré (montants en dollars).
+- Mise en forme du texte des cartes (évolution du 12 décembre 2026, `src/domain/richFormat.ts`) : `**gras**`, `*italique*`, `++souligné++` (sur une même ligne), lignes commençant par `- `, `• ` ou `1. ` en listes, second niveau précédé de deux espaces. Les formules sont repérées d'abord et jamais coupées ; un marqueur sans partenaire reste affiché ; « 3 * 4 », « 3*4 » et les trous « ___ » ne sont jamais des marqueurs. Rendu en éléments React (aucun HTML). Aperçus, extraits et recherche utilisent le texte sans marqueurs (`plainText`).
 
 ### Protocole de performance (lot 4)
 

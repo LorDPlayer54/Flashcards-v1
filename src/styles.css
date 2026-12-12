@@ -787,6 +787,39 @@ details.advanced summary {
   word-break: break-word;
   overflow-wrap: anywhere;
 }
+/* Mise en forme du texte des cartes (12 décembre 2026, lot 1) : même couleur que le texte, en clair comme en sombre */
+.rich strong {
+  font-weight: 700;
+}
+.rich em {
+  font-style: italic;
+}
+.rich u {
+  text-decoration-thickness: 1px;
+  text-underline-offset: 2px;
+}
+.rich-list {
+  list-style: none;
+  margin: 2px 0;
+  padding: 0;
+}
+.rich-li {
+  display: flex;
+  align-items: baseline;
+}
+/* Retrait suspendu : la puce ou le numéro occupe une colonne, le texte revient à la ligne aligné sur lui-même */
+.rich-mark {
+  flex: none;
+  min-width: 1.2em;
+  padding-right: 0.3em;
+}
+.rich-li-body {
+  flex: 1;
+  min-width: 0;
+}
+.rich-li-body > .rich-list {
+  margin: 2px 0 0;
+}
 .math-block {
   display: block;
   overflow-x: auto;
@@ -3652,6 +3685,74 @@ button.mono-chip.more {
   font-size: 0.86rem;
   line-height: 1.55;
 }
+/* Temps de révision : unité dans le champ et durée relue en clair (12 décembre 2026) */
+.unit-field {
+  position: relative;
+}
+.unit-field .input {
+  padding: 0 58px;
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+.unit-field .input::-webkit-inner-spin-button,
+.unit-field .input::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+.unit-field .unit {
+  position: absolute;
+  right: 18px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  font-size: 1rem;
+  font-weight: 750;
+  pointer-events: none;
+}
+.unit-hint {
+  margin: 8px 0 0;
+  color: var(--muted);
+  font-size: 0.86rem;
+  text-align: center;
+}
+/* 12 décembre 2026 (retour d'Al) : temps de révision, champ en minutes entre − et +, sans « Autre durée » */
+.daily-time-picker .quota-row {
+  align-items: center;
+  margin-top: 12px;
+}
+.daily-time-picker .unit-field .input {
+  padding: 0 38px;
+}
+.daily-time-picker .unit-field .unit {
+  right: 12px;
+}
+/* 12 décembre 2026 : Plus › Créer des cartes avec une IA */
+.ai-actions {
+  margin-top: 14px;
+}
+.ai-text {
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+.ai-text .disclosure-head {
+  background: transparent;
+  color: var(--text);
+}
+.ai-prompt {
+  max-height: 380px;
+  margin: 2px 0 12px;
+  padding: 12px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 12px;
+  background: var(--surface);
+  color: var(--text);
+  font: 0.78rem/1.5 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+  -webkit-user-select: text;
+}
 .quota-control .input[aria-invalid='true'] {
   border-color: var(--cat-again-bd);
 }
@@ -4450,6 +4551,9 @@ details[open] > summary .disclosure-chev.follows-details {
 }
 .batch-file.check, .batch-file.failed { border-color: var(--cat-hard-bd); }
 .batch-file p { margin: 4px 0 0; }
+/* 12 décembre 2026 : collection choisie pour chaque fichier de l'import groupé */
+.batch-dest { display: flex; flex-direction: column; gap: 4px; margin-top: 8px; }
+.batch-dest .input { min-height: 44px; font-size: 0.92rem; }
 .batch-head { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; min-height: 32px; }
 .batch-check { width: 22px; height: 22px; flex: 0 0 auto; margin: 0; accent-color: var(--primary); }
 .batch-name { flex: 1 1 auto; min-width: 0; font-weight: 700; overflow-wrap: break-word; }

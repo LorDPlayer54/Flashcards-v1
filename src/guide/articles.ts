@@ -197,16 +197,24 @@ export const GUIDE: GuideArticle[] = [
         items: [
           {
             title: 'Choisir un ou plusieurs fichiers',
-            text: "Avec plusieurs fichiers, l'application les analyse tous et propose de les importer en une fois. Un fichier déjà importé met à jour sa collection ; les autres créent chacun la leur. Un fichier qui demande un choix (colonnes non reconnues, cartes modifiées dans l'application, doublons possibles) reste à vérifier un par un.",
+            text: "Avec plusieurs fichiers, l'application les analyse tous et propose de les importer en une fois. Un fichier déjà importé met à jour sa collection ; les autres créent chacun la leur. Vous pouvez changer la collection de chaque fichier : nouvelle collection, ou mise à jour d'une collection existante (utile quand une nouvelle version d'un fichier porte un autre nom). Un fichier qui demande un choix (colonnes non reconnues, cartes modifiées dans l'application, doublons possibles) reste à vérifier un par un.",
           },
           { title: 'Vérifier les colonnes', text: "La « Correspondance des colonnes » est repliée par défaut. Dépliez-la pour corriger l'association des champs." },
           { title: "Lire l'analyse puis confirmer", text: "L'analyse indique les cartes valides, mises à jour ou exclues. Rien n'est ajouté avant votre confirmation." },
         ],
       }),
+      section(
+        'Créer des cartes avec une IA',
+        p("Plus › Créer des cartes avec une IA donne un texte à copier dans l'IA de votre choix. Complétez-le avec la matière, les sujets et le nombre de cartes, ou joignez vos cours : l'IA prépare un fichier prêt à importer."),
+      ),
       section('Les erreurs', p("Les lignes problématiques restent visibles avec un accès direct aux colonnes concernées. Une carte exclue peut être corrigée dans le fichier puis réimportée.")),
       section(
         'Créer ou modifier une carte',
         p("Plus › Créer ou modifier des cartes : créez une carte, ou retrouvez-en une par mot-clé ou par matière, thème, leçon et notion, puis touchez-la pour la modifier. Le classement se choisit parmi les libellés existants, ou avec « Nouveau libellé… ». Une carte se modifie aussi depuis sa fiche dans la bibliothèque."),
+      ),
+      section(
+        'Mise en forme du texte',
+        p("Dans les cellules du fichier : **texte** en gras, *texte* en italique, ++texte++ souligné, sur une même ligne. Une ligne qui commence par « - », « • » ou « 1. » devient un élément de liste ; deux espaces devant, un second niveau."),
       ),
       section(
         'Cartes modifiées',

@@ -59,11 +59,13 @@ const total = (await cardsWhere('true')).length;
 await page.goto(BASE + '&r=2#/more');
 await page.waitForTimeout(500);
 const rows = await page.locator('.setting-group', { hasText: 'Gestion des cartes' }).locator('.setting-title').allInnerTexts();
-ok(JSON.stringify(rows) === JSON.stringify(['Importer un CSV', 'Créer ou modifier des cartes', 'Collections', 'Gérer les libellés']), `Plus › Gestion des cartes : ${rows.join(' | ')}`);
+// 12 décembre 2026 : « Créer des cartes avec une IA » ajouté après « Importer un CSV »
+ok(JSON.stringify(rows) === JSON.stringify(['Importer un CSV', 'Créer des cartes avec une IA', 'Créer ou modifier des cartes', 'Collections', 'Gérer les libellés']), `Plus › Gestion des cartes : ${rows.join(' | ')}`);
 ok(!(await main()).includes('Ajouter une carte'), 'Plus : l’ancienne entrée « Ajouter une carte » est remplacée');
 await page.goto(BASE + '&r=2#/more?p=import');
 await page.waitForTimeout(500);
-ok((await page.locator('a.compact-picker').count()) === 1 && (await page.getByRole('button', { name: 'Sélectionner' }).count()) === 0, 'Importer un CSV : choix des fichiers et imports récents, sans la gestion des collections');
+// 12 décembre 2026 : second accès, « Créer des cartes avec une IA »
+ok((await page.locator('a.compact-picker').count()) === 2 && (await page.locator('a.compact-picker', { hasText: 'Créer des cartes avec une IA' }).count()) === 1 && (await page.getByRole('button', { name: 'Sélectionner' }).count()) === 0, 'Importer un CSV : choix des fichiers et imports récents, sans la gestion des collections');
 await page.goto(BASE + '&r=2#/more?p=collections');
 await page.waitForTimeout(500);
 ok((await page.getByRole('button', { name: 'Sélectionner' }).count()) === 1 && (await page.locator('a.compact-picker', { hasText: 'Importer un CSV' }).count()) === 1, 'Collections : gestion et suppression, avec un accès à l’import');

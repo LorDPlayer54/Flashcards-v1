@@ -24,7 +24,14 @@ await page.click('.segmented[aria-label="Type de questions"] button:text-is("QCM
 const sw = page.getByRole('switch', { name: 'Activer le chronomètre' });
 if ((await sw.getAttribute('aria-checked')) === 'true') await sw.click();
 await page.click('.action-bar button'); await page.waitForSelector('.run-bar'); await page.waitForTimeout(400);
-await page.locator('.options .option').last().click(); await page.getByRole('button', { name: /^Valider/ }).click(); await page.waitForTimeout(300);
+// Une réponse fausse au moins (l'ordre des propositions peut varier) : on répond jusqu'à une erreur
+for (let k = 0; k < 6; k++) {
+  await page.locator('.options .option').last().click(); await page.getByRole('button', { name: /^Valider/ }).click(); await page.waitForTimeout(300);
+  if (await page.locator('.option.wrong').count()) break;
+  const next = page.getByRole('button', { name: /^Suivant/ });
+  if (!(await next.count())) break;
+  await next.click(); await page.waitForTimeout(300);
+}
 await page.getByRole('button', { name: 'Terminer' }).click(); await page.waitForSelector('.sum-hero'); await page.waitForTimeout(400);
 const retry = page.getByRole('button', { name: /Refaire les erreurs|S'entraîner sur les erreurs/ }).first();
 ok(await retry.count(), 'bilan : bouton pour retravailler les erreurs');

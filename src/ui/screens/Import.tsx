@@ -10,7 +10,7 @@ import {
   type TargetField,
 } from '../../imports/columnMapping';
 import { parseCsvBytes, type ParsedCsv } from '../../imports/csvParse';
-import { baseName, planBatch, runBatch, type BatchEntry, type BatchResult } from '../../imports/batchImport';
+import { baseName, planBatch, runBatch, type BatchEntry, type BatchResult, type BatchTarget } from '../../imports/batchImport';
 import {
   analyseFile,
   analysisKey,
@@ -27,11 +27,14 @@ import { useApp } from '../AppContext';
 import { ErrorNotice, errorMessage, formatLabel, plural, num, TopBar, useBackTo, Disclosure } from '../components/common';
 import { RichText } from '../components/RichText';
 import { href } from '../router';
+import { plainText } from '../../domain/text';
 
 interface QueuedFile {
   name: string;
   parsed?: ParsedCsv;
   readError?: string;
+  /** Collection choisie sur l'écran de l'import groupé, reprise dans le parcours fichier par fichier */
+  target?: BatchTarget;
 }
 
 type Step = 'pick' | 'configure' | 'preview' | 'importing' | 'done' | 'batch' | 'batch-importing' | 'batch-done';
@@ -70,6 +73,10 @@ export function Import() {
   const [picked, setPicked] = useState<QueuedFile[]>([]);
   const [batch, setBatch] = useState<BatchEntry[] | null>(null);
   const [batchError, setBatchError] = useState<string | null>(null);
+  /** 12 décembre 2026 : collection choisie pour un fichier de l'import groupé (sinon, la proposition) */
+  const [batchTargets, setBatchTargets] = useState<Map<number, BatchTarget>>(new Map());
+  const [reanalysing, setReanalysing] = useState(false);
+  const batchSeq = useRef(0);
   const [selected, setSelected] = useState<Set<number>>(new Set());
   const [progress, setProgress] = useState<{ done: number; total: number }>({ done: 0, total: 0 });
   const [batchResults, setBatchResults] = useState<BatchResult<ImportOutcome>[]>([]);
@@ -94,30 +101,58 @@ export function Import() {
     if (!f) return;
     setNewName(baseName(f.name));
     setMapping(f.parsed ? autoDetectMapping(f.parsed.headers) : {});
-    // Fichier déjà importé : la mise à jour de sa collection est proposée (aucune carte n'est jamais supprimée)
-    const t = defaultTarget(f.name, collections, baseName(f.name));
+    // Fichier déjà importé : la mise à jour de sa collection est proposée (aucune carte n'est jamais supprimée).
+    // Collection choisie sur l'écran de l'import groupé : elle est reprise.
+    const chosen = f.target && (f.target.targetKind === 'new' || collections.some((c) => c.collectionId === f.target!.existingId)) ? f.target : null;
+    const t = chosen ?? defaultTarget(f.name, collections, baseName(f.name));
     if (t.targetKind === 'existing') {
       setTargetKind('existing');
       setExistingId(t.existingId);
     }
   };
 
-  const analyseBatch = async (list: QueuedFile[]) => {
+  const analyseBatch = async (list: QueuedFile[], targets: ReadonlyMap<number, BatchTarget> = new Map()) => {
+    const seq = ++batchSeq.current;
     setBatch(null);
     setBatchError(null);
     try {
       const rules = await getLabelRules(db).catch(() => []);
-      const entries = await planBatch(list, collections, (id) => getCardsOfCollection(db, id), rules);
+      const entries = await planBatch(list, collections, (id) => getCardsOfCollection(db, id), rules, targets);
+      if (seq !== batchSeq.current) return;
       setBatch(entries);
       setSelected(new Set(entries.filter((e) => e.status === 'ready').map((e) => e.index)));
     } catch (e) {
-      setBatchError(`Analyse impossible : ${errorMessage(e)}`);
+      if (seq === batchSeq.current) setBatchError(`Analyse impossible : ${errorMessage(e)}`);
+    }
+  };
+
+  /** Changement de collection d'un fichier : analyse refaite, l'écran et les cases décochées sont conservés */
+  const changeTarget = async (index: number, target: BatchTarget) => {
+    const targets = new Map(batchTargets).set(index, target);
+    setBatchTargets(targets);
+    const before = batch;
+    const seq = ++batchSeq.current;
+    setReanalysing(true);
+    try {
+      const rules = await getLabelRules(db).catch(() => []);
+      const entries = await planBatch(picked, collections, (id) => getCardsOfCollection(db, id), rules, targets);
+      if (seq !== batchSeq.current) return;
+      const wasReady = new Set((before ?? []).filter((e) => e.status === 'ready').map((e) => e.index));
+      setBatch(entries);
+      setSelected(
+        (s) => new Set(entries.filter((e) => e.status === 'ready' && (e.index === index || !wasReady.has(e.index) || s.has(e.index))).map((e) => e.index)),
+      );
+      setBatchError(null);
+    } catch (e) {
+      if (seq === batchSeq.current) setBatchError(`Analyse impossible : ${errorMessage(e)}`);
+    } finally {
+      if (seq === batchSeq.current) setReanalysing(false);
     }
   };
 
   /** Parcours détaillé, fichier par fichier, pour les fichiers indiqués */
   const startSequential = (indices: number[], from: Step) => {
-    const list = indices.map((i) => picked[i]!).filter(Boolean);
+    const list = indices.filter((i) => picked[i]).map((i) => ({ ...picked[i]!, target: batchTargets.get(i) }));
     if (list.length === 0) return;
     setQueue(list);
     setCurrent(0);
@@ -165,6 +200,7 @@ export function Import() {
       }
     }
     setPicked(list);
+    setBatchTargets(new Map());
     setReturnStep(null);
     if (list.length > 1) {
       setQueue([]);
@@ -261,6 +297,7 @@ export function Import() {
     setCurrent(0);
     setPicked([]);
     setBatch(null);
+    setBatchTargets(new Map());
     setBatchResults([]);
     setReturnStep(null);
     setStep('pick');
@@ -278,7 +315,10 @@ export function Import() {
         results={batchResults}
         refreshError={refreshError}
         refreshing={refreshing}
-        onRetryAnalysis={() => void analyseBatch(picked)}
+        onRetryAnalysis={() => void analyseBatch(picked, batchTargets)}
+        collections={collections}
+        reanalysing={reanalysing}
+        onTarget={(i, t) => void changeTarget(i, t)}
         onToggle={(i, on) =>
           setSelected((s) => {
             const next = new Set(s);
@@ -381,7 +421,7 @@ export function Import() {
           {parsed.headers.map((h, i) => (
             <option key={i} value={i}>
               {h || `Colonne ${i + 1}`}
-              {sample[i] ? ` (ex. ${sample[i]!.slice(0, 25).replace(/\s+/g, ' ')})` : ''}
+              {sample[i] ? ` (ex. ${plainText(sample[i]!).slice(0, 25).replace(/\s+/g, ' ')})` : ''}
             </option>
           ))}
         </select>
@@ -695,7 +735,7 @@ export function Import() {
                     ))}
                   </ol>
                 )}
-                <p className="muted small">Réponse : {d.reponse}</p>
+                <p className="muted small">Réponse : {plainText(d.reponse)}</p>
               </article>
             ))}
           </section>
@@ -808,6 +848,9 @@ function BatchScreen(props: {
   refreshError: string | null;
   refreshing: boolean;
   onRetryAnalysis: () => void;
+  collections: readonly { collectionId: string; name: string }[];
+  reanalysing: boolean;
+  onTarget: (index: number, target: BatchTarget) => void;
   onToggle: (index: number, on: boolean) => void;
   onConfirm: () => void;
   onSequential: (indices: number[], from: Step) => void;
@@ -927,8 +970,8 @@ function BatchScreen(props: {
       {header}
       <section className="card-block">
         <p className="small">
-          {plural(batch.length, 'fichier analysé', 'fichiers analysés')}. Chaque fichier va dans sa propre collection ; un fichier déjà importé met à
-          jour sa collection. Aucune carte n'est supprimée.
+          {plural(batch.length, 'fichier analysé', 'fichiers analysés')}. Pour chaque fichier, choisissez une nouvelle collection ou la mise à jour
+          d'une collection existante. Aucune carte n'est supprimée.
         </p>
         {batch.some((e) => e.status === 'ready') ? (
           <div className="effect-grid four">
@@ -973,7 +1016,32 @@ function BatchScreen(props: {
                 </span>
                 <span className={`batch-tag ${e.status}`}>{STATUS_LABEL[e.status]}</span>
               </div>
-              {e.destination && <p className="small">{e.destination}</p>}
+              {e.target && (
+                <label className="batch-dest">
+                  <span className="small muted">Collection</span>
+                  <select
+                    className="input"
+                    value={e.target.targetKind === 'existing' ? `e:${e.target.existingId}` : 'new'}
+                    disabled={props.reanalysing}
+                    aria-label={`Collection pour ${e.name}`}
+                    onChange={(ev) => {
+                      const v = ev.target.value;
+                      const newName = e.target!.newName || baseName(e.name);
+                      props.onTarget(
+                        e.index,
+                        v === 'new' ? { targetKind: 'new', existingId: '', newName } : { targetKind: 'existing', existingId: v.slice(2), newName },
+                      );
+                    }}
+                  >
+                    <option value="new">Nouvelle collection « {e.target.newName || baseName(e.name)} »</option>
+                    {props.collections.map((c) => (
+                      <option key={c.collectionId} value={`e:${c.collectionId}`}>
+                        Mettre à jour « {c.name} »
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              )}
               {line && <p className="small muted">{e.status === 'nothing' ? 'Toutes les cartes sont déjà à jour.' : line}</p>}
               {e.reasons.map((r, i) => (
                 <p key={`r${i}`} className="small batch-reason">
@@ -998,7 +1066,7 @@ function BatchScreen(props: {
 
       <div className="action-bar">
         {batch.some((e) => e.status === 'ready') ? (
-          <button type="button" className="btn primary block" disabled={chosen.length === 0} onClick={props.onConfirm}>
+          <button type="button" className="btn primary block" disabled={chosen.length === 0 || props.reanalysing} onClick={props.onConfirm}>
             {chosen.length === 0
               ? 'Aucun fichier sélectionné'
               : `Importer ${chosen.length > 1 ? `les ${chosen.length} fichiers` : 'le fichier'} (${plural(cards, 'carte', 'cartes')})`}

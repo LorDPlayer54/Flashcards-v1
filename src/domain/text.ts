@@ -1,5 +1,8 @@
 // Petites fonctions utilitaires pures (testées).
 
+/** Texte sans marqueurs de mise en forme (aperçus, extraits, recherche) : voir richFormat.ts. */
+export { plainText } from './richFormat';
+
 /** Nettoie un libellé de classement : espaces superflus retirés. Ne modifie ni la casse ni les accents. */
 export function cleanLabel(value: string | undefined | null): string | undefined {
   if (value == null) return undefined;

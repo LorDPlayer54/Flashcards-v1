@@ -1,6 +1,6 @@
 // Recherche textuelle dans question, réponse, explication et astuce (sans accents, insensible à la casse).
 import type { Card, FormatFilter } from '../domain/types';
-import { searchable } from '../domain/text';
+import { plainText, searchable } from '../domain/text';
 import type { DB } from '../storage/db';
 
 export interface SearchFilters {
@@ -22,8 +22,11 @@ export function cardMatches(card: Card, terms: string[], filters: SearchFilters)
   if (filters.format !== 'all' && card.formatQuestion !== filters.format) return false;
   if (filters.difficulte && card.difficulte !== filters.difficulte) return false;
   if (terms.length === 0) return true;
+  // Texte sans marqueurs de mise en forme : un mot en gras, en italique ou souligné est trouvé normalement
   const haystack = searchable(
-    [card.rawQuestion, card.reponse, card.explication ?? '', card.astucePiege ?? '', card.notion ?? '', card.externalId ?? ''].join(' \u0000 '),
+    [plainText(card.rawQuestion), plainText(card.reponse), plainText(card.explication ?? ''), plainText(card.astucePiege ?? ''), card.notion ?? '', card.externalId ?? ''].join(
+      ' \u0000 ',
+    ),
   );
   return terms.every((t) => haystack.includes(t));
 }

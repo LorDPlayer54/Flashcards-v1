@@ -806,6 +806,16 @@
   box-shadow: inset 0 0 0 3px #ebc99d, inset 0 0 0 6px #a8764b55, 0 4px 14px #0004;
   color: #38271e;
 }
+/* 12 décembre 2026 : sur la fiche d'une carte, les propositions sont dans le biscuit mais gardent leur fond sombre de
+   nuit ; leur texte reprend la couleur du thème (contraste 1,1 avant correction, illisible) */
+@media (prefers-color-scheme: dark) {
+  :root[data-season='noel']:not([data-theme='light']) :is(.question-card[data-format='mcq'], .season-bubble[data-format='mcq']) .option {
+    color: var(--text);
+  }
+}
+:root[data-season='noel'][data-theme='dark'] :is(.question-card[data-format='mcq'], .season-bubble[data-format='mcq']) .option {
+  color: var(--text);
+}
 :root[data-season='noel'] .question-card[data-format='mcq'] .cat-badge {
   background: #fff7e8;
   color: #6e482d;

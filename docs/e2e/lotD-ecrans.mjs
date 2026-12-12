@@ -46,6 +46,10 @@ if (await page.getByText('Combien de temps voulez-vous réviser par jour ?').isV
   await page.getByRole('button', { name: /Valider/ }).click();
 }
 
+// 12 décembre 2026 : attendre la fin du rechargement après la restauration (sinon la navigation suivante peut être perdue)
+await page.getByText(/Sauvegarde restaurée/).waitFor({ timeout: 10000 }).catch(() => undefined);
+await page.waitForTimeout(500);
+
 // Réglages V3 : un seul interrupteur, textes de la maquette
 await go('#/more?p=testing');
 let t = await main();

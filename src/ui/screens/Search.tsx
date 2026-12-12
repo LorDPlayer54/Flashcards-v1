@@ -8,6 +8,7 @@ import { useApp } from '../AppContext';
 import { ErrorNotice, errorMessage, Icon, Monogram, plural, Segmented, TopBar, useBackTo } from '../components/common';
 import { monogramsFor } from '../monogram';
 import { href, navigate } from '../router';
+import { plainText } from '../../domain/text';
 
 const PAGE = 30;
 
@@ -193,7 +194,7 @@ export function Search() {
                     <Monogram text={monos.get(c.matiere) ?? '?'} size="sm" />
                     <span className="row-main">
                       <span className="search-q clamp">
-                        <Marked segments={highlight(c.question, terms)} />
+                        <Marked segments={highlight(plainText(c.question), terms)} />
                       </span>
                       {snip && (
                         <span className="search-snippet">

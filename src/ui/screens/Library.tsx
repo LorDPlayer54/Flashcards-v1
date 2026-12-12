@@ -7,7 +7,7 @@ import { planDay } from '../../review/queue';
 import { nodeProgress } from '../../program/studied';
 import type { Card } from '../../domain/types';
 import { getCards } from '../../storage/repo';
-import { comparable } from '../../domain/text';
+import { comparable, plainText } from '../../domain/text';
 import { breadcrumb, cardsDirectlyAt, LEVEL_LABELS, nearestExistingNode, ROOT_ID, type TaxNode } from '../../taxonomy/tree';
 import { useApp } from '../AppContext';
 import { ErrorNotice, errorMessage, formatLabel, Icon, Monogram, plural, TopBar } from '../components/common';
@@ -313,7 +313,7 @@ export function Library({ route }: { route: Route }) {
                   <li key={c.cardId}>
                     <a className="list-row card-row" href={href(`card/${encodeURIComponent(c.cardId)}`)}>
                       <span className="row-main">
-                        <span className="clamp">{c.question}</span>
+                        <span className="clamp">{plainText(c.question)}</span>
                         <span className="row-sub">
                           {formatLabel(c.formatQuestion)}
                           {c.difficulte && ` · ${c.difficulte}`}

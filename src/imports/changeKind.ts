@@ -24,6 +24,9 @@
 //    mot remplacé : la carte est au moins vérifiée le lendemain.
 // Le classement combine la question et la réponse (voir combine) : en cas de doute, il penche vers la vérification
 // (reformulation), et un changement à la fois de la question et de la réponse donne une question différente.
+// 12 décembre 2026 (demande d'Al) : la comparaison porte sur le contenu seul (contentText) ; gras, italique, souligné et
+// listes ajoutés ou retirés ne changent pas une carte (sans cela, « ** » et « ++ » comptaient comme des opérateurs).
+import { contentText } from '../domain/richFormat';
 import type { Card, McqOption } from '../domain/types';
 
 export type ChangeKind = 'none' | 'light' | 'reworded' | 'different';
@@ -276,14 +279,14 @@ export function compareText(before: string, after: string, answer = false): Text
   return out('different');
 }
 
-const correctText = (c: MemoryContent) => c.options?.find((o: McqOption) => o.id === c.correctOptionId)?.text ?? c.reponse;
+const correctText = (c: MemoryContent) => contentText(c.options?.find((o: McqOption) => o.id === c.correctOptionId)?.text ?? c.reponse);
 /** Question telle qu'elle est posée : énoncé, et pour un QCM ses propositions dans un ordre indépendant des lettres */
 const questionText = (c: MemoryContent, withOptions: boolean) =>
   withOptions && c.formatQuestion === 'mcq' && c.options?.length
-    ? [c.question, ...c.options.map((o) => o.text).sort((x, y) => normalizeText(x).localeCompare(normalizeText(y)))].join(' \n ')
-    : c.question;
+    ? [contentText(c.question), ...c.options.map((o) => contentText(o.text)).sort((x, y) => normalizeText(x).localeCompare(normalizeText(y)))].join(' \n ')
+    : contentText(c.question);
 /** Réponse attendue : texte de la bonne proposition d'un QCM, sinon la réponse */
-const answerText = (c: MemoryContent) => (c.formatQuestion === 'mcq' ? correctText(c) : c.reponse);
+const answerText = (c: MemoryContent) => (c.formatQuestion === 'mcq' ? correctText(c) : contentText(c.reponse));
 
 export interface ChangeAnalysis {
   kind: ChangeKind;

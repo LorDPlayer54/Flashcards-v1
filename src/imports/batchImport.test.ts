@@ -138,3 +138,60 @@ describe('import groupé : enregistrement', () => {
     expect((await repo.getCardsOfCollection(db, eco.collectionId)).map((c) => c.externalId).sort()).toEqual(['E1', 'E2', 'E3']);
   });
 });
+
+// 12 décembre 2026 (demande d'Al) : collection choisie pour chaque fichier sur l'écran de l'import groupé.
+describe('import groupé : collection choisie par fichier', () => {
+  it('un fichier renommé peut mettre à jour la collection existante, sans doublon ni perte de progression', async () => {
+    const db = await openFlashcardsDb('batch-choix-1');
+    const load = (id: string) => repo.getCardsOfCollection(db, id);
+    const commit = (e: Awaited<ReturnType<typeof planBatch>>[number]) => {
+      const p = e.analysis!.params;
+      const target = p.targetKind === 'new' ? { kind: 'new' as const, name: p.newName } : { kind: 'existing' as const, collectionId: p.existingId };
+      return repo.commitImport(db, target, e.name, e.analysis!.build.drafts, '2026-12-12T10:00:00.000Z');
+    };
+    await runBatch((await planBatch([file('economie.csv', ...ECO)], await repo.listCollections(db), load)).filter((e) => e.status === 'ready'), commit);
+    const eco = (await repo.listCollections(db))[0]!;
+
+    const renamed = [file('economie_v2.csv', ...ECO, 'E3,Économie,Monnaie,Masse,Qu’est-ce que M3 ?,Un agrégat monétaire.'), file('droit.csv', ...DROIT)];
+    // Proposition automatique : nom de fichier inconnu, donc nouvelle collection (doublons E1 et E2)
+    const proposed = await planBatch(renamed, await repo.listCollections(db), load);
+    expect(proposed[0]).toMatchObject({ existing: false, toWrite: 3, target: { targetKind: 'new', newName: 'economie v2' } });
+    // Choix de l'utilisateur : mise à jour de la collection d'économie
+    const targets = new Map([[0, { targetKind: 'existing' as const, existingId: eco.collectionId, newName: 'economie v2' }]]);
+    const chosen = await planBatch(renamed, await repo.listCollections(db), load, [], targets);
+    expect(chosen.map((e) => [e.status, e.existing, e.destination, e.toWrite])).toEqual([
+      ['ready', true, `Mise à jour de « ${eco.name} »`, 1],
+      ['ready', false, 'Nouvelle collection « droit »', 1],
+    ]);
+    expect(chosen[0]!.analysis!.plan.unchanged).toBe(2);
+    await runBatch(chosen, commit);
+    const cols = await repo.listCollections(db);
+    expect(cols).toHaveLength(2);
+    expect((await repo.getCardsOfCollection(db, eco.collectionId)).map((c) => c.externalId).sort()).toEqual(['E1', 'E2', 'E3']);
+    // La collection retient le nouveau nom de fichier : la prochaine fois, la mise à jour est proposée d'elle-même
+    const next = await planBatch([file('economie_v2.csv', ...ECO)], cols, load);
+    expect(next[0]).toMatchObject({ existing: true, status: 'nothing' });
+  });
+
+  it('un fichier déjà importé peut aller dans une nouvelle collection', async () => {
+    const cols: BatchCollection[] = [{ collectionId: 'eco', name: 'Économie', sourceFiles: ['eco.csv'] }];
+    const targets = new Map([[0, { targetKind: 'new' as const, existingId: '', newName: 'eco' }]]);
+    const plan = await planBatch([file('eco.csv', ...ECO)], cols, none, [], targets);
+    expect(plan[0]).toMatchObject({ status: 'ready', existing: false, destination: 'Nouvelle collection « eco »', toWrite: 2 });
+    expect(plan[0]!.analysis!.params).toMatchObject({ targetKind: 'new', newName: 'eco' });
+  });
+
+  it('un choix vers une collection disparue revient à la proposition ; deux fichiers vers la même collection restent à vérifier', async () => {
+    const cols: BatchCollection[] = [{ collectionId: 'eco', name: 'Économie', sourceFiles: ['eco.csv'] }];
+    const gone = await planBatch([file('eco.csv', ...ECO)], cols, none, [], new Map([[0, { targetKind: 'existing' as const, existingId: 'supprimee', newName: 'eco' }]]));
+    expect(gone[0]).toMatchObject({ existing: true, destination: 'Mise à jour de « Économie »', target: { targetKind: 'existing', existingId: 'eco' } });
+    const both = await planBatch([file('eco.csv', ...ECO), file('autre.csv', ...DROIT)], cols, none, [], new Map([[1, { targetKind: 'existing' as const, existingId: 'eco', newName: 'autre' }]]));
+    expect(both.map((e) => e.status)).toEqual(['check', 'check']);
+    expect(both[1]!.reasons.join(' ')).toContain('même collection');
+  });
+
+  it('un fichier illisible n’a pas de collection à choisir', async () => {
+    const plan = await planBatch([{ name: 'casse.csv', readError: 'accès refusé' }], [], none);
+    expect(plan[0]!.target).toBeUndefined();
+  });
+});
