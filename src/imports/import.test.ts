@@ -250,7 +250,8 @@ describe('QCM ambigus (v1.1, I3) — jamais de correction attribuée arbitrairem
     ['réponse inexistante', 'Q ?\nA) un  B) deux', 'C) trois'],
     ['lettre incohérente avec le texte', 'Q ?\nA) un  B) deux', 'A) deux'],
     ['réponse sans correspondance', 'Q ?\nA) un  B) deux', 'quatre'],
-    ['propositions identiques', 'Q ?\nA) Été  B) ete.  C) autre', 'C) autre'],
+    // 1.3.2 : les accents comptent (« ete » ≠ « été ») ; casse et ponctuation finale ignorées
+    ['propositions identiques', 'Q ?\nA) Été  B) été.  C) autre', 'C) autre'],
     ['propositions identiques (espaces)', 'Q ?\nA) 1 225  B) 1225  C) 12', 'A'],
     ['marqueurs non consécutifs', 'Q ?\nA) un  C) trois', 'A'],
     ['proposition vide', 'Q ?\nA)  B) deux', 'B'],

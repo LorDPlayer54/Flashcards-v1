@@ -215,6 +215,7 @@ export const GUIDE: GuideArticle[] = [
       section(
         'Mise en forme du texte',
         p("Dans les cellules du fichier : **texte** en gras, *texte* en italique, ++texte++ souligné, sur une même ligne. Une ligne qui commence par « - », « • » ou « 1. » devient un élément de liste ; deux espaces devant, un second niveau."),
+        p("Les dessins écrits dans le fichier (figures au format SVG, chacune sur une seule ligne) s'affichent sur fond blanc, quel que soit le thème. Un dessin non conforme est remplacé par « [figure illisible] »."),
       ),
       section(
         'Cartes modifiées',

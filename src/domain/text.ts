@@ -27,6 +27,22 @@ export function comparable(value: string): string {
     .replace(/[.;:!]+$/, '');
 }
 
+/**
+ * 1.3.2 : clé d'identité d'une proposition de QCM (doublons, réponse donnée sans lettre). Plus stricte que comparable :
+ * accents, espaces entre les mots, apostrophes et symboles comptent (« Quel que » ≠ « Quelque », « a » ≠ « à »,
+ * « x = 8 » ≠ « x ≠ 8 ») ; seules la casse, les espaces répétés ou en bordure, l'espace des milliers dans un nombre
+ * (« 1 225 » = « 1225 ») et la ponctuation finale sont ignorés.
+ */
+export function optionKey(value: string): string {
+  return value
+    .normalize('NFC')
+    .toLowerCase()
+    .replace(/[\s\u00a0\u202f]+/g, ' ')
+    .replace(/(\d) (?=\d)/g, '$1')
+    .trim()
+    .replace(/\s*[.;:!]+$/, '');
+}
+
 /** Forme de recherche : minuscules, sans accents, espaces normalisés. */
 export function searchable(value: string): string {
   return value

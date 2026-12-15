@@ -11,7 +11,7 @@
 //  - v1.3 (lot B) : `change` = classement automatique de la modification (léger, reformulation, question différente ;
 //    voir imports/changeKind.ts). L'effet sur la mémorisation est appliqué par repo.updateCard, sans question.
 import type { Card, McqOption, QuestionFormat } from '../domain/types';
-import { cleanLabel, cleanText, comparable, normalizeDifficulty } from '../domain/text';
+import { cleanLabel, cleanText, normalizeDifficulty, optionKey } from '../domain/text';
 import { classifyChange, type ChangeKind } from '../imports/changeKind';
 
 export const OPTION_IDS = ['A', 'B', 'C', 'D', 'E'] as const;
@@ -127,7 +127,7 @@ export function contentFromForm(form: CardForm, existing?: Card): FormResult {
     else {
       const seen = new Map<string, string>();
       for (const [i, t] of used.entries()) {
-        const k = comparable(t);
+        const k = optionKey(t);
         if (seen.has(k)) {
           errors.options = `Les propositions ${seen.get(k)} et ${OPTION_IDS[i]} sont identiques.`;
           break;

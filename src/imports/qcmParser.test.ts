@@ -83,13 +83,32 @@ describe('contrôles v1.1', () => {
       findDuplicateOptions([
         { id: 'A', text: 'Été' },
         { id: 'B', text: 'autre' },
-        { id: 'C', text: ' ete. ' },
+        { id: 'C', text: ' été. ' },
         { id: 'D', text: 'AUTRE' },
       ]),
     ).toEqual([
       ['A', 'C'],
       ['B', 'D'],
     ]);
+    expect(findDuplicateOptions([{ id: 'A', text: '1 225' }, { id: 'B', text: '1225' }])).toEqual([['A', 'B']]);
+  });
+
+  it('1.3.2 : accents, espaces entre les mots, apostrophes et symboles distinguent deux propositions', () => {
+    const none = (texts: string[]) => findDuplicateOptions(texts.map((t, i) => ({ id: 'ABCDE'[i]!, text: t })));
+    expect(none(['Quelles que', 'Quel que', 'Quelque', 'Quels que', 'Quelques'])).toEqual([]);
+    expect(none(['Quel que', 'Qu’elle que', 'Quelque', 'Quelles que', 'Quelle que'])).toEqual([]);
+    expect(none(['Quoique', 'Quoiqu’', 'Quoi qui', 'Quoi qu’', 'Quoi que'])).toEqual([]);
+    expect(none(['x = 8', 'x ≤ 8', 'x < 8', 'x ≠ 8', 'x ≥ 8'])).toEqual([]);
+    expect(none(['a', 'à', 'as'])).toEqual([]);
+    expect(none(['ou', 'où'])).toEqual([]);
+    expect(none(['ete', 'été'])).toEqual([]);
+  });
+
+  it('1.3.2 : une réponse sans lettre désigne d’abord le texte exact', () => {
+    const opts = ['Quel que', 'Quelque', 'Quels que'].map((t, i) => ({ id: 'ABC'[i]!, text: t }));
+    expect(resolveAnswer('Quelque', opts)).toEqual({ status: 'ok', correctOptionId: 'B' });
+    expect(resolveAnswer('Quel que', opts)).toEqual({ status: 'ok', correctOptionId: 'A' });
+    expect(resolveAnswer('D) Quels que', [...opts, { id: 'D', text: 'Quels que' }]).status).toBe('ok');
     expect(findDuplicateOptions([{ id: 'A', text: '1,5' }, { id: 'B', text: '15' }])).toEqual([]);
   });
   it('reconnaît un texte qui ressemble à un QCM', () => {

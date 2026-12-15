@@ -9,10 +9,14 @@
 //  - Listes : ligne commençant par « - », « • » ou « 1. » suivi d'une espace ; précédée de deux espaces ou plus, second
 //    niveau. Le numéro écrit est conservé.
 // Aucun HTML n'est interprété : le résultat est une structure de données, rendue par RichText en éléments React.
+// 1.3.2 (lot 2) : figures SVG d'une seule ligne repérées avant les formules (src/domain/svgFigure.ts) ; une figure est un
+// bloc indivisible, comme une formule. Le texte brut la remplace par « [figure : description] ».
+import { FIGURE_RE, figureText } from './svgFigure';
 
 export type Inline =
   | { kind: 'text'; text: string }
   | { kind: 'math'; tex: string; display: boolean; raw: string }
+  | { kind: 'figure'; raw: string }
   | { kind: 'strong' | 'em' | 'u'; children: Inline[] };
 
 export interface ListItem {
@@ -39,7 +43,7 @@ export type Block = LinesBlock | ListBlock;
 
 const MATH_RE = /(\$\$[\s\S]+?\$\$|\\\[[\s\S]+?\\\]|\\\([\s\S]+?\\\))/g;
 
-export type Segment = { type: 'text'; value: string } | { type: 'math'; tex: string; display: boolean; raw: string };
+export type Segment = { type: 'text'; value: string } | { type: 'math'; tex: string; display: boolean; raw: string } | { type: 'figure'; raw: string };
 
 export function splitMath(text: string): Segment[] {
   const out: Segment[] = [];
@@ -57,13 +61,28 @@ export function splitMath(text: string): Segment[] {
   return out;
 }
 
-type MathSeg = Extract<Segment, { type: 'math' }>;
+/** Figures d'abord (une seule ligne chacune), puis formules dans le reste du texte */
+export function splitAtoms(text: string): Segment[] {
+  if (!/<svg\b/i.test(text)) return splitMath(text);
+  const out: Segment[] = [];
+  let last = 0;
+  for (const m of text.matchAll(FIGURE_RE)) {
+    const idx = m.index ?? 0;
+    if (idx > last) out.push(...splitMath(text.slice(last, idx)));
+    out.push({ type: 'figure', raw: m[0] });
+    last = idx + m[0].length;
+  }
+  if (last < text.length) out.push(...splitMath(text.slice(last)));
+  return out;
+}
 
-/** Découpe en lignes ; une formule (même sur plusieurs lignes) reste entière dans sa ligne. */
+type AtomSeg = Exclude<Segment, { type: 'text' }>;
+
+/** Découpe en lignes ; une formule (même sur plusieurs lignes) ou une figure reste entière dans sa ligne. */
 function toLines(segments: Segment[]): Segment[][] {
   const lines: Segment[][] = [[]];
   for (const s of segments) {
-    if (s.type === 'math') {
+    if (s.type !== 'text') {
       lines[lines.length - 1]!.push(s);
       continue;
     }
@@ -80,7 +99,7 @@ function toLines(segments: Segment[]): Segment[][] {
 
 type Piece =
   | { k: 'text'; s: string }
-  | { k: 'math'; seg: MathSeg }
+  | { k: 'atom'; seg: AtomSeg }
   | { k: 'delim'; ch: '*' | '+'; len: number; orig: number; canOpen: boolean; canClose: boolean }
   | { k: 'node'; node: Inline };
 
@@ -88,10 +107,10 @@ const SPACE = /\s/;
 const DIGIT = /[0-9]/;
 
 function tokenize(line: Segment[]): Piece[] {
-  // Caractère voisin, formules comprises (une formule compte comme un caractère non blanc)
-  const flat: Array<{ ch: string; math?: MathSeg }> = [];
+  // Caractère voisin, formules et figures comprises (chacune compte comme un caractère non blanc)
+  const flat: Array<{ ch: string; math?: AtomSeg }> = [];
   for (const s of line) {
-    if (s.type === 'math') flat.push({ ch: 'x', math: s });
+    if (s.type !== 'text') flat.push({ ch: 'x', math: s });
     else for (const ch of s.value) flat.push({ ch });
   }
   const out: Piece[] = [];
@@ -105,7 +124,7 @@ function tokenize(line: Segment[]): Piece[] {
     const c = flat[i]!;
     if (c.math) {
       flush();
-      out.push({ k: 'math', seg: c.math });
+      out.push({ k: 'atom', seg: c.math });
       i++;
       continue;
     }
@@ -144,7 +163,7 @@ function toInlines(pieces: Piece[]): Inline[] {
   };
   for (const p of pieces) {
     if (p.k === 'text') push({ kind: 'text', text: p.s });
-    else if (p.k === 'math') push({ kind: 'math', tex: p.seg.tex, display: p.seg.display, raw: p.seg.raw });
+    else if (p.k === 'atom') push(p.seg.type === 'figure' ? { kind: 'figure', raw: p.seg.raw } : { kind: 'math', tex: p.seg.tex, display: p.seg.display, raw: p.seg.raw });
     else if (p.k === 'delim') {
       if (p.len > 0) push({ kind: 'text', text: p.ch.repeat(p.len) });
     } else push(p.node);
@@ -210,7 +229,7 @@ export function parseRich(text: string): Block[] {
   const blocks: Block[] = [];
   let lines: LinesBlock | null = null;
   let list: ListBlock | null = null;
-  for (const line of toLines(splitMath(text))) {
+  for (const line of toLines(splitAtoms(text))) {
     const li = listLine(line);
     if (!li) {
       list = null;
@@ -239,14 +258,39 @@ export function hasList(blocks: readonly Block[]): boolean {
 
 // ---------- Texte brut ----------
 
-function inlineText(nodes: readonly Inline[]): string {
-  return nodes.map((n) => (n.kind === 'text' ? n.text : n.kind === 'math' ? n.raw : inlineText(n.children))).join('');
+/** plain : figure remplacée par sa description ; content : figure gardée telle quelle (comparaison des cartes) */
+/**
+ * 1.3.2 : forme texte d'une formule dans les aperçus, extraits et la recherche (mode plain). Un tableau (environnement
+ * \begin{…}, ex. dominos, grilles, pyramides) devient « [tableau] », une autre formule à part « [formule] » ; une formule
+ * dans la phrase reste telle qu'écrite. L'empreinte de contenu (mode content) garde toujours la formule d'origine.
+ */
+export function mathText(tex: string, display: boolean, raw: string): string {
+  if (/\\begin\s*\{/.test(tex)) return '[tableau]';
+  return display ? '[formule]' : raw;
+}
+
+function inlineText(nodes: readonly Inline[], mode: 'plain' | 'content' = 'content'): string {
+  return nodes
+    .map((n) =>
+      n.kind === 'text'
+        ? n.text
+        : n.kind === 'math'
+          ? mode === 'plain'
+            ? mathText(n.tex, n.display, n.raw)
+            : n.raw
+          : n.kind === 'figure'
+            ? mode === 'plain'
+              ? figureText(n.raw)
+              : n.raw
+            : inlineText(n.children, mode),
+    )
+    .join('');
 }
 
 function listText(list: ListBlock, indent: string): string[] {
   const out: string[] = [];
   for (const it of list.items) {
-    out.push(`${indent}${list.ordered ? it.marker : '•'} ${inlineText(it.content)}`);
+    out.push(`${indent}${list.ordered ? it.marker : '•'} ${inlineText(it.content, 'plain')}`);
     if (it.sub) out.push(...listText(it.sub, indent + '  '));
   }
   return out;
@@ -270,21 +314,22 @@ export function contentText(text: string): string {
     }
   };
   for (const b of parseRich(text)) {
-    if (b.kind === 'lines') out.push(...b.lines.map(inlineText));
+    if (b.kind === 'lines') out.push(...b.lines.map((l) => inlineText(l)));
     else items(b);
   }
   return out.join('\n');
 }
 
 /**
- * Texte sans marqueurs de mise en forme : « ** », « * », « ++ » retirés, puces « - » remplacées par « • ».
+ * Texte sans marqueurs de mise en forme : « ** », « * », « ++ » retirés, puces « - » remplacées par « • »,
+ * figures remplacées par « [figure : description] » (1.3.2).
  * Utilisé là où le texte s'affiche brut (aperçus, extraits de recherche) et pour la recherche.
  */
 export function plainText(text: string): string {
-  if (!MAY_FORMAT.test(text)) return text;
+  if (!MAY_FORMAT.test(text) && !/<svg\b|\$\$|\\[([]/i.test(text)) return text;
   const out: string[] = [];
   for (const b of parseRich(text)) {
-    if (b.kind === 'lines') out.push(...b.lines.map(inlineText));
+    if (b.kind === 'lines') out.push(...b.lines.map((l) => inlineText(l, 'plain')));
     else out.push(...listText(b, ''));
   }
   return out.join('\n');

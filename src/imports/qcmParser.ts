@@ -2,7 +2,7 @@
 // Règle de sécurité : en cas de doute, on ne produit PAS de QCM (la carte reste une question ouverte).
 
 import type { McqOption } from '../domain/types';
-import { comparable } from '../domain/text';
+import { comparable, optionKey } from '../domain/text';
 
 const LETTERS = ['A', 'B', 'C', 'D', 'E'] as const;
 
@@ -93,6 +93,9 @@ export function resolveAnswer(answer: string, options: McqOption[]): AnswerResol
     return { status: 'ok', correctOptionId: letter };
   }
 
+  // 1.3.2 : texte exact d'abord (« Quel que » ne désigne pas « Quelque »), puis comparaison souple
+  const exact = options.filter((o) => optionKey(o.text) === optionKey(a));
+  if (exact.length === 1) return { status: 'ok', correctOptionId: exact[0]!.id };
   const target = comparable(a);
   const matches = options.filter((o) => comparable(o.text) === target);
   if (matches.length === 1) return { status: 'ok', correctOptionId: matches[0]!.id };
@@ -116,12 +119,16 @@ export function buildOptionsFromColumns(values: (string | undefined)[]): McqOpti
   return options.length >= 2 ? options : null;
 }
 
-/** Paires de propositions identiques après normalisation (casse, accents, espaces, ponctuation finale). */
+/**
+ * Paires de propositions identiques (casse, espaces répétés et ponctuation finale ignorés).
+ * 1.3.2 : accents, espaces entre les mots, apostrophes et symboles comptent (optionKey) ; auparavant « Quel que » et
+ * « Quelque », « Quoi que » et « Quoique », « x = 8 » et « x ≠ 8 » étaient pris pour des doublons et la carte refusée.
+ */
 export function findDuplicateOptions(options: McqOption[]): [string, string][] {
   const pairs: [string, string][] = [];
   const firstByText = new Map<string, string>();
   for (const o of options) {
-    const key = comparable(o.text);
+    const key = optionKey(o.text);
     const first = firstByText.get(key);
     if (first) pairs.push([first, o.id]);
     else firstByText.set(key, o.id);

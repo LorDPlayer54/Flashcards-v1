@@ -1,4 +1,13 @@
-# Flashcard : version 1.3.1
+# Flashcard : version 1.3.2
+
+## Nouveautés de la version 1.3.2
+
+- **Figures dans les cartes** (lot 2 de l'évolution d'affichage du 12 décembre 2026) : un dessin SVG écrit sur une seule ligne dans une cellule est analysé, vérifié sur une liste blanche d'éléments, d'attributs et de valeurs (`src/domain/svgFigure.ts`), puis reconstruit élément par élément en éléments React (`src/ui/components/RichText.tsx`). La chaîne d'origine n'est jamais injectée ; une figure non conforme ou de plus de 8 000 caractères est remplacée en entier par « [figure illisible] ». Fond blanc et encre sombre dans tous les thèmes ; figure seule dans la question en bloc centré (240 px au plus, 480 px pour une figure au moins deux fois plus large que haute), 52 px de haut dans une proposition, hauteur du texte ailleurs. Aperçus, extraits et recherche : « [figure : description] », jamais le code.
+- **Formules larges** : une formule affichée à part qui dépasse la largeur de l'écran est réduite jusqu'à la moitié de sa taille pour tenir en entier ; au-delà, elle défile dans son cadre, la page ne déborde jamais.
+- **Écrans intermédiaires** (retours du 15 décembre, captures d'une utilisatrice) : dans la bibliothèque, la recherche, les extraits, l'aperçu d'import et le bilan, un tableau écrit en formule (dominos, grilles, pyramides) s'affiche « [tableau] » et une autre formule à part « [formule] », jamais le code ; la question dépliée du bilan est affichée comme sur la carte ; dans la correction en fin de test, la marque du coin ne recouvre plus la question ; pendant les fêtes, les formules à part de la question sont posées sur une feuille claire et le décor ne passe plus à travers les chiffres.
+- **Import, propositions distinctes** : accents, espaces entre les mots, apostrophes et symboles comptent pour reconnaître deux propositions identiques (« Quel que » et « Quelque », « Quoi que » et « Quoique », « x = 8 » et « x ≠ 8 » ne sont plus des doublons) ; casse, espaces répétés, espace des milliers et ponctuation finale restent ignorés. Une réponse de QCM donnée sans lettre est d'abord cherchée telle quelle parmi les propositions.
+
+Base de données, format de sauvegarde, format CSV et algorithme inchangés. Contrôles navigateur : `docs/e2e/figures.mjs` (cartes fictives, thèmes, 320 px, figure piégée, hors connexion) et `docs/e2e/upgrade131.mjs` (mise à jour depuis la 1.3.1).
 
 ## Nouveautés de la version 1.3.1
 

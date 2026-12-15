@@ -761,6 +761,20 @@
 .season-bubble .question {
   color: inherit;
 }
+/* 1.3.2 : pendant les fêtes, un tableau ou une formule à part dans la question (dominos, grilles, pyramides) est posé
+   sur une feuille claire, comme les figures : le décor de la carte (miettes, éclats) ne passe plus à travers */
+:root[data-season] .question .math-block {
+  width: fit-content;
+  margin: 6px auto;
+  padding: 0 8px;
+  background: #fff;
+  color: #1d2a22;
+  border-radius: 8px;
+}
+/* 1.3.2 : la question commence en haut de la bulle (correction en fin de test) : place réservée à la marque du coin */
+.season-bubble > .question {
+  padding-right: 30px;
+}
 
 /* Noël gourmand : QCM = biscuit doré cuit (texture et pépites limitées aux marges) */
 :root[data-season='noel'] .question-card[data-format='mcq'],

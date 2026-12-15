@@ -17,7 +17,13 @@ import { searchable } from './text';
 const show = (nodes: readonly Inline[]): string =>
   nodes
     .map((n) =>
-      n.kind === 'text' ? n.text : n.kind === 'math' ? `{${n.tex}}` : `[${n.kind === 'strong' ? 'b' : n.kind === 'em' ? 'i' : 'u'}:${show(n.children)}]`,
+      n.kind === 'text'
+        ? n.text
+        : n.kind === 'math'
+          ? `{${n.tex}}`
+          : n.kind === 'figure'
+            ? '<fig>'
+            : `[${n.kind === 'strong' ? 'b' : n.kind === 'em' ? 'i' : 'u'}:${show(n.children)}]`,
     )
     .join('');
 const line = (text: string) => {

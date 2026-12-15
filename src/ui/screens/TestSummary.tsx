@@ -281,7 +281,8 @@ export function TestSummary({ sessionId }: { sessionId: string }) {
                 <li key={c.cardId} className="error-item">
                   <button type="button" className="list-row card-row" aria-expanded={expanded} onClick={() => setOpen(expanded ? null : c.cardId)}>
                     <span className="row-main">
-                      <span className={expanded ? '' : 'clamp'}>{plainText(c.question)}</span>
+                      {/* 1.3.2 : question dépliée affichée comme sur la carte (figures, tableaux, mise en forme) */}
+                      {expanded ? <RichText text={c.question} className="question summary-question" /> : <span className="clamp">{plainText(c.question)}</span>}
                       <span className="row-sub">
                         {a?.kind === 'mcq'
                           ? `Votre choix : ${a.selectedOptionId}) · Bonne réponse : ${c.correctOptionId})`

@@ -291,6 +291,27 @@ describe('date de dernière sauvegarde après restauration', () => {
   });
 });
 
+describe('cartes à figures (1.3.2, recette F06)', () => {
+  it('sauvegarde puis restauration : figures identiques, caractère par caractère', async () => {
+    const db = await openFlashcardsDb(`backup-fig-${++n}`);
+    const tri = (label: string, fill: string) =>
+      `<svg viewBox='0 0 70 70' role='img' aria-label='${label}'><polygon points='35,11.5 7.8,59.1 62.2,59.1' fill='${fill}' fill-opacity='0.35' stroke='currentColor' stroke-width='3'/></svg>`;
+    const rows = [
+      ['F1', 'Logique', 'Figures', 'Séries', `Quelle figure suit ?\n${tri('suite', 'none')}\nA) ${tri('gris', 'currentColor')}\nB) ${tri('blanc', 'none')}`, `A) ${tri('gris', 'currentColor')}`],
+      ['F2', 'Logique', 'Figures', 'Rotation', `Combien de côtés ? ${tri('triangle', 'none')}`, '3'],
+    ];
+    await repo.commitImport(db, { kind: 'new', name: 'Logique' }, 'logique.csv', buildCards(rows, M, {}).drafts, NOW);
+    const before = await snapshot(db);
+    expect(JSON.stringify(before.cards.map((c) => c.options))).toContain("aria-label='gris'");
+    const parsed = parseBackup(text(await buildBackup(db, NOW)));
+    expect(parsed.ok).toBe(true);
+    if (!parsed.ok) return;
+    const fresh = await openFlashcardsDb(`backup-fig-fresh-${++n}`);
+    await restoreBackup(fresh, parsed.data);
+    expect(await snapshot(fresh)).toStrictEqual(before);
+  });
+});
+
 describe('volume', () => {
   it('10 000 cartes et 20 000 lignes d’historique : sauvegarde, validation et restauration', async () => {
     const db = await openFlashcardsDb(`backup-big-${++n}`);
